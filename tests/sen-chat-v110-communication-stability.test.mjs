@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
+  SEN_CHAT_BUILD,
   SEN_CHAT_CURRENT_VERSION,
   SEN_CHAT_CHANGELOG,
 } from '../lib/senChatVersion.mjs'
@@ -293,9 +294,12 @@ test('v1.1.0 [25]: Kiểm thử tải Dynamic Grid & Selective Video Subscriptio
 })
 
 // Phiên bản 1.1.0
-test('v1.2.1: Update retains the group and communication changelogs', () => {
+test('Sen Chat 1.3.0 lists each build separately and retains earlier changelogs', () => {
   assert.equal(SEN_CHAT_CURRENT_VERSION, '1.3.0')
-  assert.equal(SEN_CHAT_CHANGELOG[0].version, '1.3.0')
+  assert.equal(SEN_CHAT_BUILD, '2026.1108')
+  const builds = SEN_CHAT_CHANGELOG.filter((entry) => entry.version === '1.3.0')
+  assert.deepEqual(builds.map((entry) => entry.build), ['2026.1108', '2026.1105'])
+  assert.deepEqual(builds.map((entry) => entry.isLatest), [true, false])
   assert.ok(SEN_CHAT_CHANGELOG.some((entry) => entry.version === '1.2.0'))
   assert.equal(SEN_CHAT_CHANGELOG.find((entry) => entry.version === '1.1.0')?.title, 'Communication & Stability Update')
 })

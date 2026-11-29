@@ -2,7 +2,7 @@
 
 import React, { useEffect } from 'react'
 import { X, Sparkles, CheckCircle2, Calendar, ShieldCheck, History } from 'lucide-react'
-import { SEN_CHAT_CURRENT_VERSION, SEN_CHAT_CHANGELOG } from '@/lib/senChatVersion'
+import { SEN_CHAT_BUILD, SEN_CHAT_CURRENT_VERSION, SEN_CHAT_CHANGELOG } from '@/lib/senChatVersion'
 
 interface ChatVersionModalProps {
   isOpen: boolean
@@ -71,7 +71,7 @@ export default function ChatVersionModal({ isOpen, onClose }: ChatVersionModalPr
                 </span>
               </div>
               <p className="mt-1 text-xs text-white/85">
-                Nền tảng nhắn tin bảo mật E2EE & MLS hàng đầu của SenExam
+                Build {SEN_CHAT_BUILD}
               </p>
             </div>
           </div>
@@ -85,14 +85,14 @@ export default function ChatVersionModal({ isOpen, onClose }: ChatVersionModalPr
               <span>Nhật ký cập nhật (Changelog)</span>
             </div>
             <span className="text-[11px] text-slate-400">
-              Tổng cộng {SEN_CHAT_CHANGELOG.length} phiên bản
+              {SEN_CHAT_CHANGELOG.length} mục cập nhật
             </span>
           </div>
 
           <div className="space-y-3">
             {SEN_CHAT_CHANGELOG.map((log) => (
               <div
-                key={log.version}
+                key={log.build ? `${log.version}-${log.build}` : log.version}
                 className={`rounded-2xl border p-4 transition-all ${
                   log.isLatest
                     ? 'border-emerald-500/40 bg-emerald-50/40 dark:border-emerald-500/30 dark:bg-emerald-950/20 shadow-sm'
@@ -100,7 +100,7 @@ export default function ChatVersionModal({ isOpen, onClose }: ChatVersionModalPr
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span
                       className={`rounded-xl px-2.5 py-1 text-xs font-black ${
                         log.isLatest
@@ -110,7 +110,10 @@ export default function ChatVersionModal({ isOpen, onClose }: ChatVersionModalPr
                     >
                       v{log.version}
                     </span>
-                    <h4 className="font-bold text-xs sm:text-sm text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                    {log.build && <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                      Build {log.build}
+                    </span>}
+                    <h4 className="basis-full font-bold text-xs sm:text-sm text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
                       {log.title}
                       {log.isBugFixOnly && (
                         <Sparkles className="h-3.5 w-3.5 text-amber-500" />

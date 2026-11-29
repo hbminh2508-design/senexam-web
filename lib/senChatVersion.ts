@@ -5,10 +5,11 @@
  */
 
 export const SEN_CHAT_CURRENT_VERSION = '1.3.0'
-export const SEN_CHAT_BUILD = '2026.1105'
+export const SEN_CHAT_BUILD = '2026.1108'
 
 export interface SenChatChangelogEntry {
   version: string
+  build?: string
   releaseDate: string
   title: string
   isLatest?: boolean
@@ -19,9 +20,25 @@ export interface SenChatChangelogEntry {
 export const SEN_CHAT_CHANGELOG: SenChatChangelogEntry[] = [
   {
     version: '1.3.0',
+    build: SEN_CHAT_BUILD,
     releaseDate: '29/11/2026',
-    title: 'Đồng bộ lịch sử và nâng cấp hội thoại · Build 2026.1105',
+    title: 'Cải thiện nhắn tin trên mobile và đồng bộ Sen Chat',
     isLatest: true,
+    changes: [
+      'Vuốt sang phải để trả lời với hiệu ứng kéo tin nhắn theo ngón tay và biểu tượng trả lời.',
+      'Dán ảnh trực tiếp vào ô soạn tin trong Sen Chat và SenAI Studio.',
+      'Giữ bàn phím mở sau khi gửi tin trên mobile. Chạm vào vùng tin nhắn hoặc thanh đầu để đóng.',
+      'Thu gọn thanh đầu và ô soạn tin của SenAI Studio trên màn hình nhỏ.',
+      'Hiển thị ảnh nhóm ở danh sách, đầu hội thoại và phần thông tin nhóm trên PC và mobile. Ảnh mới được đồng bộ sang thiết bị khác.',
+      'Ghi nhớ trạng thái mở khóa lịch sử trong phiên đăng nhập trên PC và mobile. Tải lại trang vẫn tiếp tục đồng bộ và phiên đăng nhập mới yêu cầu nhập PIN.',
+    ],
+  },
+  {
+    version: '1.3.0',
+    build: '2026.1105',
+    releaseDate: '29/11/2026',
+    title: 'Đồng bộ lịch sử và nâng cấp hội thoại',
+    isLatest: false,
     changes: [
       'Kho lịch sử cá nhân và nhóm mã hóa trên máy chủ, tự đồng bộ sau khi mở khóa trên từng thiết bị.',
       'Thêm đường truyền tín hiệu dự phòng cho cuộc gọi 1:1 và thu nhỏ điều khiển cuộc gọi về góc màn hình.',
