@@ -9,7 +9,7 @@ import { bindSenChatAccount, getSenChatAccount, senChatAccountKey } from '@/lib/
 
 import { senChatLoginReturnUrl, useSenChatConversationLink } from '@/lib/senChatConversationLink'
 
-import React, { Suspense, useDeferredValue, useEffect, useState, useRef, useMemo, useCallback } from 'react'
+import React, { Suspense, useDeferredValue, useEffect, useLayoutEffect, useState, useRef, useMemo, useCallback } from 'react'
 import {
   MessageSquare,
   Users,
@@ -229,8 +229,8 @@ function MobileChatPageInner() {
   const [showAiSuggestions, setShowAiSuggestions] = useState(false)
   const [aiSuggestions, setAiSuggestions] = useState<any[]>([])
 
-  // Chiều cao bàn phím ảo (Visual Viewport)
-  const [viewportBottomOffset, setViewportBottomOffset] = useState(0)
+  // Safari can pan the visible viewport as well as resize it when opening the keyboard.
+  const [{ top: viewportTopOffset, bottom: viewportBottomOffset }, setViewportInsets] = useState({ top: 0, bottom: 0 })
   const mobileChatRef = useRef<HTMLDivElement>(null)
 
   // Trạng thái khóa ứng dụng (PIN & Sinh trắc học)
@@ -273,33 +273,44 @@ function MobileChatPageInner() {
   const attachments = useSenChatAttachmentQueue(currentUser?.id, userPlanTier, isOnline)
   const pendingAttachments = attachments.jobs.filter((job) => job.conversationId === selectedConvId)
   const newestAttachmentId = pendingAttachments[pendingAttachments.length - 1]?.id
-  const messagesEndRef = useRef<HTMLDivElement>(null)
+  const messageListRef = useRef<HTMLDivElement>(null)
   const lastMessageId = messages[messages.length - 1]?.id
-  const scrollMessagesToBottom = () => {
-    const list = messagesEndRef.current?.parentElement
-    if (list) list.scrollTop = list.scrollHeight
-  }
-  useEffect(scrollMessagesToBottom, [selectedConvId, lastMessageId, newestAttachmentId])
-  useEffect(() => {
-    const list = messagesEndRef.current?.parentElement
-    const target = replyingToMessage && document.getElementById(`msg-${replyingToMessage.id}`)
-    if (list && target && list.contains(target)) {
-      const viewport = list.getBoundingClientRect()
+  useLayoutEffect(() => {
+    const list = messageListRef.current
+    if (list && !list.querySelector('[data-reply-target]')) list.scrollTop = list.scrollHeight
+  }, [selectedConvId, lastMessageId, newestAttachmentId, viewportTopOffset, viewportBottomOffset])
+
+  const replyTargetId = replyingToMessage?.id
+  useLayoutEffect(() => {
+    const list = messageListRef.current
+    const target = replyTargetId && document.getElementById(`msg-${replyTargetId}`)
+    if (!list || !target || !list.contains(target)) return
+
+    const centerReply = () => {
+      if (!list.clientHeight) return
       const message = target.getBoundingClientRect()
-      if (message.top < viewport.top) list.scrollTop += message.top - viewport.top - 8
-      else if (message.bottom > viewport.bottom) {
-        list.scrollTop += Math.min(message.bottom - viewport.bottom + 8, message.top - viewport.top)
-      }
-    } else if (viewportBottomOffset) scrollMessagesToBottom()
-  }, [replyingToMessage, viewportBottomOffset])
+      const viewportTop = list.getBoundingClientRect().top + list.clientTop
+      const gap = Math.max(8, (list.clientHeight - message.height) / 2)
+      list.scrollTop += message.top - viewportTop - gap
+    }
+    centerReply()
+    const observer = new ResizeObserver(centerReply)
+    observer.observe(list)
+    observer.observe(target)
+    return () => observer.disconnect()
+  }, [view, replyTargetId, lastMessageId, viewportTopOffset, viewportBottomOffset])
+
   const swipeReply = useSenChatSwipeReply()
   const [historyLimit, setHistoryLimit] = useState(60)
   useEffect(() => setHistoryLimit(60), [selectedConvId])
+  const historyStart = Math.max(0, messages.length - historyLimit)
+  const replyIndex = replyTargetId ? messages.findIndex(({ id }) => id === replyTargetId) : -1
+  const visibleHistoryStart = replyIndex < 0 ? historyStart : Math.min(historyStart, replyIndex)
   const showOlderMessages = () => {
-    const list = messagesEndRef.current?.parentElement
+    const list = messageListRef.current
     const before = list?.scrollHeight || 0
     const top = list?.scrollTop || 0
-    setHistoryLimit((limit) => limit + 60)
+    setHistoryLimit(messages.length - visibleHistoryStart + 60)
     requestAnimationFrame(() => { if (list) list.scrollTop = top + list.scrollHeight - before })
   }
   const chatInputRef = useRef<HTMLTextAreaElement>(null)
@@ -642,25 +653,29 @@ function MobileChatPageInner() {
     showSetupPinModal,
   ])
 
-  // Theo dõi bàn phím ảo bằng window.visualViewport
-  useEffect(() => {
-    if (typeof window === 'undefined' || !window.visualViewport) return
+  useLayoutEffect(() => {
+    const root = mobileChatRef.current
+    const viewport = window.visualViewport
+    if (!root || !viewport) return
 
-    const handleResize = () => {
-      const vv = window.visualViewport
-      if (!vv) return
-      const bottom = mobileChatRef.current?.getBoundingClientRect().bottom
-      if (bottom !== undefined) {
-        setViewportBottomOffset(vv.scale === 1 ? Math.max(0, Math.round(bottom - vv.offsetTop - vv.height)) : 0)
-      }
+    const updateInsets = () => {
+      const bounds = root.getBoundingClientRect()
+      const visualBottom = viewport.offsetTop + viewport.height
+      const top = viewport.scale === 1 ? Math.max(0, Math.round(viewport.offsetTop - bounds.top)) : 0
+      const bottom = viewport.scale === 1 ? Math.max(0, Math.round(bounds.bottom - visualBottom)) : 0
+      setViewportInsets((insets) => insets.top === top && insets.bottom === bottom ? insets : { top, bottom })
     }
-
-    handleResize()
-    window.visualViewport.addEventListener('resize', handleResize)
-    window.visualViewport.addEventListener('scroll', handleResize)
+    updateInsets()
+    const observer = new ResizeObserver(updateInsets)
+    observer.observe(root)
+    viewport.addEventListener('resize', updateInsets)
+    viewport.addEventListener('scroll', updateInsets)
+    window.addEventListener('scroll', updateInsets, { passive: true })
     return () => {
-      window.visualViewport?.removeEventListener('resize', handleResize)
-      window.visualViewport?.removeEventListener('scroll', handleResize)
+      observer.disconnect()
+      viewport.removeEventListener('resize', updateInsets)
+      viewport.removeEventListener('scroll', updateInsets)
+      window.removeEventListener('scroll', updateInsets)
     }
   }, [view, isLocked, currentUser?.id])
 
@@ -871,10 +886,6 @@ function MobileChatPageInner() {
       setConversations(ensureSenAiStudioInConversations(getLocalConversations()))
     }
 
-    // Cuộn xuống tin nhắn mới nhất
-    setTimeout(() => {
-      scrollMessagesToBottom()
-    }, 100)
   }, [])
 
   const handledConversationQuery = useRef<string | null>(null)
@@ -989,10 +1000,6 @@ function MobileChatPageInner() {
 
       if (isOnline) void deliverLocalMessage(newMessage, activeConversation).catch(() => {})
 
-      // Cuộn xuống
-      setTimeout(() => {
-        scrollMessagesToBottom()
-      }, 50)
     },
     [inputText, selectedConvId, currentUser, activeConversation, isOnline, replyingToMessage]
   )
@@ -1099,9 +1106,6 @@ function MobileChatPageInner() {
     if (isOnline) void deliverLocalMessage(likeMsg, activeConversation).catch(() => {})
     setMessages((prev) => [...prev, likeMsg])
     setConversations(ensureSenAiStudioInConversations(getLocalConversations()))
-    setTimeout(() => {
-      scrollMessagesToBottom()
-    }, 50)
   }
 
   // Gửi tin nhắn thoại bảo mật E2EE kèm STT trên mobile
@@ -1153,9 +1157,6 @@ function MobileChatPageInner() {
     setConversations(ensureSenAiStudioInConversations(getLocalConversations()))
     setIsRecordingVoice(false)
 
-    setTimeout(() => {
-      scrollMessagesToBottom()
-    }, 50)
   }
 
   // Cập nhật phiên âm tin nhắn thoại sau khi chỉnh sửa trên mobile
@@ -1472,7 +1473,7 @@ function MobileChatPageInner() {
 
   return (
     <div ref={mobileChatRef} className="relative flex min-h-0 w-full flex-1 flex-col overflow-hidden select-none bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-      style={{ paddingBottom: view === 'conversation' ? viewportBottomOffset : 0 }}>
+      style={view === 'conversation' ? { paddingTop: viewportTopOffset, paddingBottom: viewportBottomOffset } : undefined}>
       <ChatGroupInviteJoin />
       {/* ⚠️ BANNER THÔNG BÁO MẤT MẠNG & HÀNG ĐỢI GỬI LẠI IDEMPOTENT */}
       {!isOnline && (
@@ -1825,8 +1826,9 @@ function MobileChatPageInner() {
 
           {/* Danh Sách Tin Nhắn */}
           <div
+            ref={messageListRef}
             onClickCapture={closeComposerPanels}
-            className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain p-3 space-y-3"
+            className={`min-h-0 flex-1 space-y-3 overflow-x-hidden overflow-y-auto overscroll-contain p-3 ${replyTargetId ? '[overflow-anchor:none]' : ''}`}
             style={{ WebkitOverflowScrolling: 'touch' }}
           >
             {/* Huy hiệu bảo mật mã hóa */}
@@ -1837,14 +1839,15 @@ function MobileChatPageInner() {
               </div>
             </div>
 
-            {messages.length > historyLimit && <button type="button" onClick={showOlderMessages} className="mx-auto block rounded-xl bg-sky-100 px-3 py-2 text-xs font-bold text-sky-800">Xem thêm tin trước</button>}
-            {messages.slice(-historyLimit).map((msg) => {
+            {visibleHistoryStart > 0 && <button type="button" onClick={showOlderMessages} className="mx-auto block rounded-xl bg-sky-100 px-3 py-2 text-xs font-bold text-sky-800">Xem thêm tin trước</button>}
+            {messages.slice(visibleHistoryStart).map((msg) => {
               const isMe = msg.senderId === currentUser?.id
 
               return (
                 <div
                   key={msg.id}
                   id={`msg-${msg.id}`}
+                  data-reply-target={replyTargetId === msg.id ? '' : undefined}
                   onContextMenu={(e) => {
                     if (msg.type === 'system') return
                     e.preventDefault()
@@ -2073,7 +2076,6 @@ function MobileChatPageInner() {
                 onCancel={() => attachments.cancel(job.id)} onRetry={() => attachments.retry(job.id)} />
             ))}
             {typingCount > 0 && <p role="status" className="text-xs text-slate-500">{typingCount === 1 ? 'Đang soạn tin…' : typingCount + ' người đang soạn tin…'}</p>}
-            <div ref={messagesEndRef} />
           </div>
 
           {/* Gợi Ý Autocomplete @Sen */}
