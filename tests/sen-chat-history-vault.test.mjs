@@ -20,9 +20,8 @@ test('a second device needs the same recovery password and sends only ciphertext
     return { getItem: (key) => values.get(key) || null, setItem: (key, value) => values.set(key, value) }
   }
   globalThis.window = new EventTarget()
-  const device = () => {
+  const device = (keys = new Map()) => {
     const exports = {}
-    const keys = new Map()
     const conversations = []
     const messages = new Map()
     const resolve = (path) => {
@@ -63,9 +62,11 @@ test('a second device needs the same recovery password and sends only ciphertext
     return { ...exports, conversations, messages }
   }
   try {
-    const first = device()
+    const deviceKeys = new Map()
+    const first = device(deviceKeys)
     globalThis.localStorage = localStorageForDevice()
-    await first.unlockHistoryVault(userId, password)
+    first.bindHistoryVaultLogin(userId, 'first-login')
+    await first.unlockHistoryVault(userId, password, 'first-login')
     first.conversations.push({ id: 'direct' }, { id: 'group', isGroup: true })
     for (const [conversationId, status] of [['direct', 'sent'], ['group', 'received']]) {
       first.messages.set(conversationId, [{ id: 'message-' + conversationId, conversationId, status, content: 'Dữ liệu riêng' }])
@@ -74,6 +75,23 @@ test('a second device needs the same recovery password and sends only ciphertext
     try { await first.flushHistoryVault(userId) } finally { stopFirst() }
     assert.equal(events.length, 2)
     assert.ok(!JSON.stringify(events).includes('Dữ liệu riêng'))
+
+    const reloaded = device(deviceKeys)
+    globalThis.localStorage = localStorageForDevice()
+    reloaded.bindHistoryVaultLogin(userId, 'first-login')
+    const stopReloaded = reloaded.startHistoryVault(userId)
+    try { await reloaded.flushHistoryVault(userId) } finally { stopReloaded() }
+    assert.equal((await reloaded.getHistoryVaultKey(userId)).extractable, false)
+    assert.equal(reloaded.messages.get('direct')[0].content, 'Dữ liệu riêng')
+    assert.equal(new Set(deviceKeys.values()).size, 1)
+
+    const signedInAgain = device(deviceKeys)
+    signedInAgain.bindHistoryVaultLogin(userId, 'new-login')
+    assert.equal(await signedInAgain.getHistoryVaultKey(userId), null)
+    await assert.rejects(signedInAgain.unlockHistoryVault(userId, password, 'first-login'), /Phiên đăng nhập/)
+    reloaded.bindHistoryVaultLogin(undefined, undefined)
+    assert.equal(await reloaded.getHistoryVaultKey(userId), null)
+    assert.equal(deviceKeys.size, 0)
 
     const second = device()
     globalThis.localStorage = localStorageForDevice()

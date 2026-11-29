@@ -12,7 +12,7 @@ import { getChatConversation, pullChatInbox, resumeChatOutbox } from '@/lib/senC
 import { isSenChatPage } from '@/lib/senChatConversationLink'
 import { isSessionLocked } from '@/lib/senChatMobileSecurity'
 import { getLocalMessages, getLocalSenChatUser, isUserBlocked, saveLocalConversation, saveLocalMessage, restoreLegacySenChatHistory } from '@/lib/senChatStorage'
-import { startHistoryVault } from '@/lib/senChatHistoryVault'
+import { bindHistoryVaultLogin, startHistoryVault } from '@/lib/senChatHistoryVault'
 import ChatHistoryPin, { clearHistoryPinChoice } from '@/components/chat/ChatHistoryPin'
 import { supabase } from '@/lib/supabaseClient'
 import type { SenChatConversation } from '@/lib/senChatStorage'
@@ -47,9 +47,19 @@ function chatDocumentCanCall() {
   return initial.hostname === 'chat.senexam.me' || isSenChatPage(initial.pathname)
 }
 
+function getLoginSessionId(accessToken?: string): string | undefined {
+  try {
+    const payload = accessToken?.split('.')[1]
+    if (!payload) return
+    const { session_id: id } = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')))
+    if (typeof id === 'string' && id) return id
+  } catch {}
+}
+
 export default function SenChatRuntime() {
   const path = usePathname()
   const [user, setUser] = useState<User | null>(null)
+  const [loginSessionId, setLoginSessionId] = useState<string>()
   const [incoming, setIncoming] = useState<ChatCallInvitation | null>(null)
   const [active, setActive] = useState<ChatCallModalProps | null>(null)
   const [notice, setNotice] = useState('')
@@ -74,6 +84,9 @@ export default function SenChatRuntime() {
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'INITIAL_SESSION' && !session) return
       const accepted = bindSenChatAccount(session?.user.id)
+      const sessionId = getLoginSessionId(session?.access_token)
+      bindHistoryVaultLogin(accepted ? session?.user.id : undefined, sessionId)
+      setLoginSessionId(sessionId)
       setUser(accepted ? session?.user || null : null)
       if (!accepted && session) window.location.reload()
     })
@@ -94,8 +107,8 @@ export default function SenChatRuntime() {
   useEffect(() => {
     if (!userId) return
     const stop = startHistoryVault(userId)
-    return () => { stop(); clearHistoryPinChoice(userId) }
-  }, [userId])
+    return () => { stop(); clearHistoryPinChoice(loginSessionId || userId) }
+  }, [userId, loginSessionId])
   useEffect(() => {
     setIncoming(null)
     setActive(null)
@@ -312,7 +325,7 @@ export default function SenChatRuntime() {
   }, [answer, isChat, ring])
 
   return <>
-    {userId && isChat && <ChatHistoryPin key={userId} userId={userId} />}
+    {userId && isChat && <ChatHistoryPin key={loginSessionId || userId} userId={userId} sessionId={loginSessionId} />}
     {ring && <ChatIncomingCallDialog payload={ring} onAccept={() => void answer(ring, true)} onDecline={() => void answer(ring, false)} />}
     {user && active && <ChatCallModal {...active} />}
     {notice && <p role="status" className="fixed right-4 top-20 z-[9999] rounded-xl bg-slate-900 p-3 text-white shadow-xl">{notice}</p>}

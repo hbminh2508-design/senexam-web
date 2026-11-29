@@ -3,6 +3,7 @@
 import { Paperclip, X } from 'lucide-react'
 import { useId, useState } from 'react'
 import type { ClipboardEvent } from 'react'
+import { getClipboardImages } from '@/lib/chatClipboard'
 import { SEN_AI_FILE_COUNT, SEN_AI_FILE_LIMIT, SEN_AI_FILE_TYPES, SEN_AI_MODES, type SenAiAttachment, type SenAiMode } from '@/lib/senAiModes'
 
 export function useSenAiFiles() {
@@ -23,10 +24,15 @@ export function useSenAiFiles() {
     setFiles(next)
   }
   const paste = (event: ClipboardEvent<HTMLElement>) => {
-    const images = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith('image/'))
+    const images = getClipboardImages(event.clipboardData)
     if (!images.length) return
     event.preventDefault()
-    add(images)
+    add(images.map((image, index) => {
+      const extension = Object.entries(SEN_AI_FILE_TYPES).find(([, mime]) => mime === image.type)?.[0]
+      const namedType = image.name.split('.').pop()?.toLowerCase() || ''
+      if (!extension || Object.hasOwn(SEN_AI_FILE_TYPES, namedType)) return image
+      return new File([image], `anh-da-dan-${index + 1}.${extension}`, { type: image.type })
+    }))
   }
   const encode = () => Promise.all(files.map((file) => new Promise<SenAiAttachment>((resolve, reject) => {
     const reader = new FileReader()
@@ -45,10 +51,10 @@ export function useSenAiFiles() {
   }, clear: () => { setFiles([]); setFileError('') } }
 }
 
-export function SenAiModePicker({ mode, onChange, disabled }: { mode: SenAiMode; onChange: (mode: SenAiMode) => void; disabled?: boolean }) {
+export function SenAiModePicker({ mode, onChange, disabled, compact = false }: { mode: SenAiMode; onChange: (mode: SenAiMode) => void; disabled?: boolean; compact?: boolean }) {
   return <select value={mode} aria-label="Mô hình SenAI 2" disabled={disabled} onChange={(event) => onChange(event.target.value as SenAiMode)}
-    className="max-w-full rounded-xl border border-slate-200 bg-slate-50 px-2 py-2 text-xs font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
-    {Object.entries(SEN_AI_MODES).map(([key, value]) => <option key={key} value={key}>{value.name} · {value.label}</option>)}
+    className={`max-w-full rounded-xl border border-slate-200 bg-slate-50 px-2 py-2 font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 ${compact ? 'min-h-11 text-base' : 'text-xs'}`}>
+    {Object.entries(SEN_AI_MODES).map(([key, value]) => <option key={key} value={key}>{compact ? value.name : `${value.name} · ${value.label}`}</option>)}
   </select>
 }
 

@@ -2,7 +2,7 @@
 
 import { getSenChatAccount, senChatAccountKey } from './senChatAccount.mjs'
 import { chatRequest } from './senChatBrowser'
-import { deleteSecureCryptoKey } from './senChatSignalProtocol'
+import { deleteSecureCryptoKey, getSecureCryptoKey, saveSecureCryptoKey } from './senChatSignalProtocol'
 import { closeChatHistoryStorage, getLocalConversations, getLocalMessages, openChatHistoryStorage, restoreLegacySenChatHistory, saveLocalConversation, saveLocalMessages, type SenChatConversation, type SenChatMessage } from './senChatStorage'
 
 type Envelope = { event_id: string; ciphertext: string; iv: string }
@@ -12,6 +12,28 @@ const decoder = new TextDecoder()
 const configValue = 'sen-chat-history-v1'
 const keys = new Map<string, CryptoKey>()
 const flushers = new Map<string, () => Promise<void>>()
+let login: { userId: string; sessionId: string; restoration?: Promise<void> } | null = null
+
+const loginKey = (userId: string, sessionId: string) => `sen-chat-history-session:${userId}:${sessionId}`
+
+export function bindHistoryVaultLogin(userId: string | undefined, sessionId: string | undefined) {
+  if (login?.userId === userId && login?.sessionId === sessionId) return
+  const previous = login
+  login = userId && sessionId ? { userId, sessionId } : null
+  if (previous) {
+    keys.delete(previous.userId)
+    closeChatHistoryStorage(previous.userId)
+    void deleteSecureCryptoKey(loginKey(previous.userId, previous.sessionId)).catch(() => {})
+  }
+}
+
+function activateHistoryVault(userId: string, key: CryptoKey) {
+  keys.set(userId, key)
+  openChatHistoryStorage(userId)
+  restoreLegacySenChatHistory(userId)
+  window.dispatchEvent(new Event('sen-chat-history-change'))
+  window.dispatchEvent(new Event('senchat-sync-completed'))
+}
 
 export async function flushHistoryVault(userId: string) {
   const flush = flushers.get(userId)
@@ -39,10 +61,26 @@ async function open(key: CryptoKey, userId: string, entry: Envelope) {
 }
 
 export async function getHistoryVaultKey(userId: string): Promise<CryptoKey | null> {
-  return keys.get(userId) || null
+  const current = login
+  if (current?.userId === userId && !keys.has(userId)) {
+    current.restoration ??= (async () => {
+      try {
+        const key = await getSecureCryptoKey(loginKey(userId, current.sessionId))
+        if (key && login === current && getSenChatAccount() === userId && !keys.has(userId)) {
+          activateHistoryVault(userId, key)
+        }
+      } catch {}
+    })()
+    await current.restoration
+  }
+  return login === current ? keys.get(userId) || null : null
 }
 
-export async function unlockHistoryVault(userId: string, password: string) {
+export async function unlockHistoryVault(userId: string, password: string, sessionId?: string) {
+  const current = login
+  if (sessionId && (current?.userId !== userId || current.sessionId !== sessionId)) {
+    throw new Error('Phiên đăng nhập Sen Chat đã thay đổi.')
+  }
   if (password.length < 12) throw new Error('Dùng mật khẩu khôi phục ít nhất 12 ký tự.')
   const context = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveKey'])
   const key = await crypto.subtle.deriveKey({
@@ -57,16 +95,21 @@ export async function unlockHistoryVault(userId: string, password: string) {
   try {
     if (!known || await open(key, userId, known) !== configValue) throw new Error()
   } catch { throw new Error('Mật khẩu khôi phục không đúng.') }
-  if (getSenChatAccount() !== userId) throw new Error('Tài khoản Sen Chat đã thay đổi.')
-  keys.set(userId, key)
-  openChatHistoryStorage(userId)
-  restoreLegacySenChatHistory(userId)
+  if (getSenChatAccount() !== userId || login !== current) throw new Error('Phiên đăng nhập Sen Chat đã thay đổi.')
+  activateHistoryVault(userId, key)
+  if (current?.userId === userId) {
+    const name = loginKey(userId, current.sessionId)
+    await saveSecureCryptoKey(name, key).catch(() => {})
+    if (login !== current) {
+      await deleteSecureCryptoKey(name).catch(() => {})
+      throw new Error('Phiên đăng nhập Sen Chat đã thay đổi.')
+    }
+  }
   void deleteSecureCryptoKey('sen-chat-history-key:' + userId).catch(() => {})
-  window.dispatchEvent(new Event('sen-chat-history-change'))
-  window.dispatchEvent(new Event('senchat-sync-completed'))
 }
 
 export function startHistoryVault(userId: string) {
+  const currentLogin = login
   let stopped = false
   let pending = false
   let running = false
@@ -76,7 +119,7 @@ export function startHistoryVault(userId: string) {
   let cursor = localStorage.getItem(cursorKey) || '0'
   let index: Record<string, true> = {}
   try { index = JSON.parse(localStorage.getItem(indexKey) || '{}') } catch {}
-  const current = () => !stopped && getSenChatAccount() === userId
+  const current = () => !stopped && login === currentLogin && getSenChatAccount() === userId
   let timer: ReturnType<typeof setTimeout>
   let completion: Promise<void> | undefined
 
@@ -184,8 +227,6 @@ export function startHistoryVault(userId: string) {
     clearTimeout(timer)
     window.removeEventListener('sen-chat-history-change', schedule)
     window.removeEventListener('online', schedule)
-    keys.delete(userId)
-    closeChatHistoryStorage(userId)
     flushers.delete(userId)
   }
 }

@@ -2,6 +2,8 @@
 
 import { useSenChatTyping } from '@/lib/useSenChatTyping'
 import { useSenChatSwipeReply } from '@/lib/useSenChatSwipeReply'
+import { getClipboardImages } from '@/lib/chatClipboard'
+import ChatGroupAvatar from '@/components/chat/ChatGroupAvatar'
 
 import { bindSenChatAccount, getSenChatAccount, senChatAccountKey } from '@/lib/senChatAccount.mjs'
 
@@ -231,6 +233,7 @@ function MobileChatPageInner() {
 
   // Chiều cao bàn phím ảo (Visual Viewport)
   const [viewportBottomOffset, setViewportBottomOffset] = useState(0)
+  const mobileChatRef = useRef<HTMLDivElement>(null)
 
   // Trạng thái khóa ứng dụng (PIN & Sinh trắc học)
   const [isLocked, setIsLocked] = useState(false)
@@ -277,7 +280,7 @@ function MobileChatPageInner() {
     const list = messagesEndRef.current?.parentElement
     if (list) list.scrollTop = list.scrollHeight
   }
-  useEffect(scrollMessagesToBottom, [selectedConvId, lastMessageId])
+  useEffect(scrollMessagesToBottom, [selectedConvId, lastMessageId, viewportBottomOffset])
   const swipeReply = useSenChatSwipeReply()
   const [historyLimit, setHistoryLimit] = useState(60)
   useEffect(() => setHistoryLimit(60), [selectedConvId])
@@ -297,7 +300,7 @@ function MobileChatPageInner() {
   const lastMsgHashRef = useRef<string>('')
 
   const syncConversationsStateIfChanged = useCallback((nextList: SenChatConversation[]) => {
-    const hash = nextList.map((c) => `${c.id}:${c.updatedAt}:${c.unreadCount}:${c.isPinned ? 1 : 0}:${c.lastMessage || ''}`).join('|')
+    const hash = nextList.map((c) => `${c.id}:${c.updatedAt}:${c.groupProfileUpdatedAt || 0}:${c.unreadCount}:${c.isPinned ? 1 : 0}:${c.lastMessage || ''}`).join('|')
     if (hash !== lastConvHashRef.current) {
       lastConvHashRef.current = hash
       setConversations(nextList)
@@ -634,20 +637,20 @@ function MobileChatPageInner() {
     const handleResize = () => {
       const vv = window.visualViewport
       if (!vv) return
-      const keyboardHeight = window.innerHeight - vv.height
-      setViewportBottomOffset(Math.max(0, keyboardHeight))
-      if (keyboardHeight > 0) {
-        scrollMessagesToBottom()
+      const bottom = mobileChatRef.current?.getBoundingClientRect().bottom
+      if (bottom !== undefined) {
+        setViewportBottomOffset(vv.scale === 1 ? Math.max(0, Math.round(bottom - vv.offsetTop - vv.height)) : 0)
       }
     }
 
+    handleResize()
     window.visualViewport.addEventListener('resize', handleResize)
     window.visualViewport.addEventListener('scroll', handleResize)
     return () => {
       window.visualViewport?.removeEventListener('resize', handleResize)
       window.visualViewport?.removeEventListener('scroll', handleResize)
     }
-  }, [])
+  }, [view, isLocked, currentUser?.id])
 
   useEffect(() => {
     let stopped = false
@@ -1427,7 +1430,8 @@ function MobileChatPageInner() {
   }
 
   return (
-    <div className="relative flex-1 flex flex-col w-full h-full overflow-hidden select-none bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">
+    <div ref={mobileChatRef} className="relative flex min-h-0 w-full flex-1 flex-col overflow-hidden select-none bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+      style={{ paddingBottom: view === 'conversation' ? viewportBottomOffset : 0 }}>
       <ChatGroupInviteJoin />
       {/* ⚠️ BANNER THÔNG BÁO MẤT MẠNG & HÀNG ĐỢI GỬI LẠI IDEMPOTENT */}
       {!isOnline && (
@@ -1625,7 +1629,7 @@ function MobileChatPageInner() {
                       {isSenAiStudio ? (
                         <Sparkles className="h-5 w-5 animate-pulse text-white" />
                       ) : (
-                        conv.partnerName.slice(0, 1).toUpperCase()
+                        <ChatGroupAvatar conversation={conv} name={conv.partnerName} />
                       )}
                       {conv.isGroup && (
                         <span className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-indigo-600 text-[9px] text-white flex items-center justify-center">
@@ -1711,41 +1715,16 @@ function MobileChatPageInner() {
           ======================================================================= */}
       {(view === 'conversation' || view === 'room-info') && activeConversation && (
         activeConversation.id === SENAI_STUDIO_CONVERSATION_ID ? (
-          <div className="flex-1 flex flex-col w-full h-full overflow-hidden bg-white dark:bg-slate-950">
-            <div className="p-2.5 border-b border-black/10 dark:border-white/10 flex items-center gap-2 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedConvId(null)
-                  setView('list')
-                }}
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-2xl text-slate-600 dark:text-slate-300 active:scale-95 transition"
-                aria-label="Quay lại danh sách hội thoại"
-              >
-                <ChevronLeft className="h-6 w-6" />
-              </button>
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-blue-600 to-sky-500 text-white flex items-center justify-center shrink-0 shadow-xs">
-                  <Sparkles className="h-4 w-4" />
-                </div>
-                <div className="min-w-0">
-                  <h3 className="font-bold text-xs truncate">SenAI Studio</h3>
-                  <p className="text-[10px] text-slate-400">Trợ lý học tập & nghiên cứu</p>
-                </div>
-              </div>
-            </div>
-            <ChatSenAiStudioView key={currentUser?.id} userId={currentUser?.id} isMobile={true} />
-          </div>
+          <ChatSenAiStudioView key={currentUser.id} userId={currentUser.id} isMobile viewportBottomOffset={viewportBottomOffset}
+            onBack={() => { setSelectedConvId(null); setView('list') }} />
         ) : (
         <div
-          className="flex-1 flex flex-col w-full h-full overflow-hidden transition-all duration-150"
-          style={{
-            background: activeWallpaper.bgStyle,
-            paddingBottom: `${viewportBottomOffset}px`,
-          }}
+          className="flex min-h-0 w-full flex-1 flex-col overflow-hidden"
+          style={{ background: activeWallpaper.bgStyle }}
         >
           {/* Header Bar Khung Chat */}
-          <header className="p-2.5 border-b border-black/10 dark:border-white/10 flex items-center justify-between gap-2 shrink-0 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md">
+          <header onClickCapture={() => chatInputRef.current?.blur()}
+            className="p-2.5 border-b border-black/10 dark:border-white/10 flex items-center justify-between gap-2 shrink-0 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md">
             <div className="flex items-center gap-1.5 min-w-0">
               <button
                 type="button"
@@ -1764,7 +1743,7 @@ function MobileChatPageInner() {
                 className="flex items-center gap-2 min-w-0 cursor-pointer active:opacity-80"
               >
                 <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-sky-400 to-indigo-600 text-white font-black text-xs flex items-center justify-center shrink-0 shadow-xs">
-                  {activeConversation.partnerName.slice(0, 1).toUpperCase()}
+                  <ChatGroupAvatar conversation={activeConversation} name={activeConversation.partnerName} />
                 </div>
                 <div className="min-w-0">
                   <h3 className="text-xs font-black truncate max-w-[160px]">
@@ -1817,7 +1796,8 @@ function MobileChatPageInner() {
 
           {/* Danh Sách Tin Nhắn */}
           <div
-            className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 space-y-3"
+            onClickCapture={() => chatInputRef.current?.blur()}
+            className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain p-3 space-y-3"
             style={{ WebkitOverflowScrolling: 'touch' }}
           >
             {/* Huy hiệu bảo mật mã hóa */}
@@ -1850,7 +1830,7 @@ function MobileChatPageInner() {
                   onTouchStart={(e) => {
                     if (msg.type === 'system') return
                     swipeReply.start(e)
-                        startLongPress(e, (tx, ty) =>
+                    startLongPress(e, (tx, ty) =>
                       setContextMenu({
                         isOpen: true,
                         mode: 'message',
@@ -1860,11 +1840,12 @@ function MobileChatPageInner() {
                       })
                     )
                   }}
-                  onTouchMove={moveLongPress}
+                  onTouchMove={(event) => { moveLongPress(event); swipeReply.move(event) }}
                   onTouchEnd={(event) => {
-                        if (!longPressTriggeredRef.current) swipeReply.finish(event, () => setReplyingToMessage(msg))
-                        cancelLongPress()
-                      }}
+                    if (longPressTriggeredRef.current) swipeReply.cancel()
+                    else swipeReply.finish(event, () => setReplyingToMessage(msg))
+                    cancelLongPress()
+                  }}
                   onTouchCancel={() => { swipeReply.cancel(); cancelLongPress() }}
                   onClick={() => {
                     if (longPressTriggeredRef.current) {
@@ -1876,8 +1857,9 @@ function MobileChatPageInner() {
                     }
                   }}
                   style={{ WebkitTouchCallout: 'none' }}
-                  className={`flex flex-col ${isMe ? 'items-end' : 'items-start'} space-y-1 transition-all rounded-2xl select-none`}
+                  className={`flex flex-col ${isMe ? 'items-end' : 'items-start'} space-y-1 rounded-2xl select-none ${msg.type !== 'system' ? 'sen-chat-swipe-row group' : ''}`}
                 >
+                  {msg.type !== 'system' && <Reply aria-hidden="true" className="sen-chat-swipe-icon pointer-events-none absolute top-1/2 -left-9 size-7 -translate-y-1/2 rounded-full bg-sky-100 p-1.5 text-sky-700 group-data-[swipe-ready]:bg-sky-600 group-data-[swipe-ready]:text-white dark:bg-slate-700 dark:text-sky-200" />}
                   {!isMe && (
                     <span className="text-[10px] text-slate-400 font-bold pl-1">
                       {msg.senderName}
@@ -1885,7 +1867,7 @@ function MobileChatPageInner() {
                   )}
 
                   <div
-                    className={`max-w-[85%] min-w-0 [overflow-wrap:anywhere] rounded-3xl p-3 text-xs shadow-xs leading-relaxed ${
+                    className={`max-w-[85%] min-w-0 [overflow-wrap:anywhere] rounded-2xl px-3 py-2.5 text-sm shadow-xs leading-relaxed ${
                       isMe
                         ? 'bg-gradient-to-r from-blue-600 to-sky-500 text-white rounded-br-xs shadow-blue-600/20'
                         : msg.isSenAi
@@ -2128,10 +2110,7 @@ function MobileChatPageInner() {
           ) : (
             /* Khung Nhập Liệu Đáy (Bottom Chat Input Bar) */
             <div
-              className="p-2 border-t border-black/10 dark:border-white/10 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md flex items-end gap-1.5 shrink-0"
-              style={{
-                paddingBottom: '0.5rem',
-              }}
+              className="flex shrink-0 items-end gap-0.5 border-t border-black/10 bg-white/95 p-2 backdrop-blur-md dark:border-white/10 dark:bg-slate-900/95 sm:gap-1.5"
             >
               {/* Input file ẩn cho Mobile */}
               <input
@@ -2176,15 +2155,22 @@ function MobileChatPageInner() {
               </button>
 
               {/* Ô nhập nội dung tin nhắn */}
-              <div className="flex-1 min-h-[44px] rounded-2xl border border-black/10 dark:border-white/10 bg-black/5 dark:bg-white/5 px-3 py-2 flex items-center">
+              <div className="min-w-0 flex-1 min-h-[44px] rounded-2xl border border-black/10 dark:border-white/10 bg-black/5 dark:bg-white/5 px-3 py-2 flex items-center">
                 <textarea
                   ref={chatInputRef}
                   rows={1}
-                  placeholder="Nhắn tin E2EE... (gõ @Sen hỏi bài)"
+                  placeholder="Nhắn tin…"
+                  aria-label="Nội dung tin nhắn"
                   value={inputText}
                   onChange={handleInputChange}
+                  onPaste={(event) => {
+                    const [image] = getClipboardImages(event.clipboardData)
+                    if (!image) return
+                    event.preventDefault()
+                    setSelectedAttachmentFile(image)
+                  }}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                       const sendKey = getChatSendKey()
                       if (sendKey === 'enter' && !e.shiftKey) {
                         e.preventDefault()
@@ -2195,7 +2181,7 @@ function MobileChatPageInner() {
                       }
                     }
                   }}
-                  className="w-full max-h-24 bg-transparent text-xs outline-none resize-none"
+                  className="w-full max-h-24 [field-sizing:content] select-text resize-none bg-transparent text-base outline-none"
                 />
               </div>
 
@@ -2203,7 +2189,8 @@ function MobileChatPageInner() {
               {inputText.trim() ? (
                 <button
                   type="button"
-                  onClick={() => handleSendMessage()}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => { chatInputRef.current?.focus({ preventScroll: true }); handleSendMessage() }}
                   className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-2xl bg-sky-600 hover:bg-sky-700 text-white shadow-xs active:scale-95 transition"
                   aria-label="Gửi tin nhắn"
                 >
@@ -2212,6 +2199,7 @@ function MobileChatPageInner() {
               ) : (
                 <button
                   type="button"
+                  onMouseDown={(event) => event.preventDefault()}
                   onClick={handleSendLike}
                   className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-2xl text-amber-500 active:scale-95 transition text-lg"
                   aria-label="Gửi thích"

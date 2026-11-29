@@ -772,3 +772,27 @@ body:has([data-sen-mobile-nav]) .sen-chat-launcher {
 body:has([data-sen-mobile-nav]) [data-sen-floating-button] {
   display: none;
 }
+
+.sen-chat-swipe-row {
+  position: relative;
+  touch-action: pan-y pinch-zoom;
+  transform: translateX(var(--swipe-reply-offset, 0px));
+  transition: transform 180ms ease-out;
+}
+
+.sen-chat-swipe-icon {
+  opacity: var(--swipe-reply-opacity, 0);
+  transition: opacity 180ms ease-out;
+}
+
+.sen-chat-swipe-row[data-swipe-tracking],
+.sen-chat-swipe-row[data-swipe-tracking] .sen-chat-swipe-icon {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sen-chat-swipe-row,
+  .sen-chat-swipe-icon {
+    transition: none;
+  }
+}

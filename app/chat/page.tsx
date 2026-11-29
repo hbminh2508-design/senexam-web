@@ -2,6 +2,8 @@
 
 import { useSenChatTyping } from '@/lib/useSenChatTyping'
 import { useSenChatSwipeReply } from '@/lib/useSenChatSwipeReply'
+import { getClipboardImages } from '@/lib/chatClipboard'
+import ChatGroupAvatar from '@/components/chat/ChatGroupAvatar'
 
 import { bindSenChatAccount, getSenChatAccount, senChatAccountKey } from '@/lib/senChatAccount.mjs'
 
@@ -245,7 +247,7 @@ export default function SenChatPage() {
   const lastMsgHashRef = useRef<string>('')
 
   const syncConversationsStateIfChanged = useCallback((nextList: SenChatConversation[]) => {
-    const hash = nextList.map((c) => `${c.id}:${c.updatedAt}:${c.unreadCount}:${c.isPinned ? 1 : 0}:${c.lastMessage || ''}`).join('|')
+    const hash = nextList.map((c) => `${c.id}:${c.updatedAt}:${c.groupProfileUpdatedAt || 0}:${c.unreadCount}:${c.isPinned ? 1 : 0}:${c.lastMessage || ''}`).join('|')
     if (hash !== lastConvHashRef.current) {
       lastConvHashRef.current = hash
       setConversations(nextList)
@@ -1611,7 +1613,7 @@ export default function SenChatPage() {
                         {isSenAiStudio ? (
                           <Sparkles className="h-5 w-5 animate-pulse text-white" />
                         ) : (
-                          displayName.substring(0, 1).toUpperCase()
+                          <ChatGroupAvatar conversation={c} name={displayName} />
                         )}
                         <span className="absolute -bottom-0.5 -right-0.5 h-3.5 w-3.5 rounded-full border-2 border-white bg-emerald-500 dark:border-slate-900" />
                       </div>
@@ -1717,7 +1719,7 @@ export default function SenChatPage() {
                 </button>
 
                 <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-600 to-sky-500 font-bold text-white shadow-sm">
-                  {(currentNickname || activeConv.partnerName).substring(0, 1).toUpperCase()}
+                  <ChatGroupAvatar conversation={activeConv} name={currentNickname || activeConv.partnerName} />
                 </div>
 
                 <div>
@@ -1843,7 +1845,7 @@ export default function SenChatPage() {
 
             {/* Khung cuộn tin nhắn */}
             <div
-              className="flex-1 overflow-y-auto overscroll-contain transform-gpu p-4 space-y-3"
+              className="flex-1 overflow-x-hidden overflow-y-auto overscroll-contain transform-gpu p-4 space-y-3"
               style={{ WebkitOverflowScrolling: 'touch' }}
             >
               {displayedMessages.length > historyLimit && <button type="button" onClick={showOlderMessages} className="mx-auto block rounded-xl bg-sky-100 px-3 py-2 text-xs font-bold text-sky-800">Xem thêm tin trước</button>}
@@ -1892,9 +1894,10 @@ export default function SenChatPage() {
                           })
                         )
                       }}
-                      onTouchMove={moveLongPress}
+                      onTouchMove={(event) => { moveLongPress(event); swipeReply.move(event) }}
                       onTouchEnd={(event) => {
-                        if (!longPressTriggeredRef.current) swipeReply.finish(event, () => setReplyingToMessage(msg))
+                        if (longPressTriggeredRef.current) swipeReply.cancel()
+                        else swipeReply.finish(event, () => setReplyingToMessage(msg))
                         cancelLongPress()
                       }}
                       onTouchCancel={() => { swipeReply.cancel(); cancelLongPress() }}
@@ -1908,10 +1911,11 @@ export default function SenChatPage() {
                         }
                       }}
                       style={{ WebkitTouchCallout: 'none' }}
-                      className={`group flex flex-col transition-all rounded-2xl ${
+                      className={`group flex flex-col rounded-2xl ${msg.type !== 'system' ? 'sen-chat-swipe-row' : ''} ${
                         msg.type === 'system' ? 'items-center my-1' : isMe ? 'items-end' : 'items-start'
                       }`}
                     >
+                      {msg.type !== 'system' && <Reply aria-hidden="true" className="sen-chat-swipe-icon pointer-events-none absolute top-1/2 -left-9 size-7 -translate-y-1/2 rounded-full bg-sky-100 p-1.5 text-sky-700 group-data-[swipe-ready]:bg-sky-600 group-data-[swipe-ready]:text-white dark:bg-slate-700 dark:text-sky-200" />}
                       {msg.type === 'system' ? (
                         <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-100/90 dark:bg-slate-800/90 text-[11px] text-slate-600 dark:text-slate-300 border border-slate-200/60 dark:border-slate-700/60 shadow-xs max-w-[85%] text-center">
                           <Info className="h-3.5 w-3.5 text-purple-500 shrink-0" />
@@ -2238,6 +2242,12 @@ export default function SenChatPage() {
                 />
               ) : (
                 <form
+                  onPaste={(event) => {
+                    const [image] = getClipboardImages(event.clipboardData)
+                    if (!image) return
+                    event.preventDefault()
+                    setSelectedAttachmentFile(image)
+                  }}
                   onSubmit={(e) => {
                     e.preventDefault()
                     handleSendMessage()

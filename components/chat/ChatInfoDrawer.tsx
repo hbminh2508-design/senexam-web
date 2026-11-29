@@ -1,5 +1,6 @@
 'use client'
 
+import ChatGroupAvatar from '@/components/chat/ChatGroupAvatar'
 import React, { useState, useMemo } from 'react'
 import {
   X,
@@ -230,7 +231,7 @@ export default function ChatInfoDrawer({
       <div className="p-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/20 shrink-0 flex flex-col items-center text-center">
         <div className="relative">
           <div className="flex h-16 w-16 items-center justify-center rounded-3xl bg-gradient-to-tr from-emerald-500 to-teal-700 font-extrabold text-2xl text-white shadow-lg">
-            {displayName.substring(0, 1).toUpperCase()}
+            <ChatGroupAvatar conversation={conversation} name={displayName} />
           </div>
           {isGroup && (
             <span className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full bg-indigo-600 text-white shadow-md ring-2 ring-white dark:ring-slate-900">

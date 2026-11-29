@@ -7,15 +7,16 @@ import { getHistoryVaultKey, unlockHistoryVault } from '@/lib/senChatHistoryVaul
 
 type Status = { enabled: boolean; configured: boolean; legacy: boolean }
 const field = 'w-full rounded-lg border border-slate-300 bg-transparent px-3 py-2 dark:border-slate-600'
-const skippedAccounts = new Set<string>()
+const skippedLogins = new Set<string>()
 
-export function clearHistoryPinChoice(userId: string) {
-  skippedAccounts.delete(userId)
+export function clearHistoryPinChoice(loginId: string) {
+  skippedLogins.delete(loginId)
 }
 
-export default function ChatHistoryPin({ userId, reset = false }: { userId: string; reset?: boolean }) {
+export default function ChatHistoryPin({ userId, sessionId, reset = false }: { userId: string; sessionId?: string; reset?: boolean }) {
+  const loginId = sessionId || userId
   const [ready, setReady] = useState(false)
-  const [skipped, setSkipped] = useState(() => !reset && skippedAccounts.has(userId))
+  const [skipped, setSkipped] = useState(() => !reset && skippedLogins.has(loginId))
   const [status, setStatus] = useState<Status>()
   const [pin, setPin] = useState('')
   const [confirm, setConfirm] = useState('')
@@ -27,12 +28,12 @@ export default function ChatHistoryPin({ userId, reset = false }: { userId: stri
   useEffect(() => {
     if (reset) return
     const reopen = () => {
-      skippedAccounts.delete(userId)
+      skippedLogins.delete(loginId)
       setSkipped(false)
     }
     window.addEventListener('sen-chat-open-history-pin', reopen)
     return () => window.removeEventListener('sen-chat-open-history-pin', reopen)
-  }, [reset, userId])
+  }, [reset, loginId])
 
   useEffect(() => {
     let active = true
@@ -64,8 +65,8 @@ export default function ChatHistoryPin({ userId, reset = false }: { userId: stri
         const result = await chatRequest<{ secret: string }>('history-pin', {
           action, pin, confirm, ...(reset ? { password } : status.legacy ? { legacy: password } : {}),
         }, 'POST', userId)
-        if (!reset) await unlockHistoryVault(userId, result.secret)
-        skippedAccounts.delete(userId)
+        if (!reset) await unlockHistoryVault(userId, result.secret, sessionId)
+        skippedLogins.delete(loginId)
         setPin('')
         setConfirm('')
         setPassword('')
@@ -76,7 +77,7 @@ export default function ChatHistoryPin({ userId, reset = false }: { userId: stri
     }}>
     <h2 className="text-lg font-bold">{reset ? 'Đặt lại mã PIN Sen Chat' : action === 'unlock' ? 'Nhập mã PIN 6 số' : 'Thiết lập mã PIN 6 số'}</h2>
     {status && !(reset && !status.configured) && <>
-      <p className="text-sm text-slate-600 dark:text-slate-300">Mã PIN bảo vệ lịch sử đồng bộ. Sen Chat giữ khóa đã mở trong phiên hiện tại.</p>
+      <p className="text-sm text-slate-600 dark:text-slate-300">Mã PIN bảo vệ lịch sử đồng bộ. Thiết bị ghi nhớ trạng thái mở khóa đến lần đăng nhập tiếp theo.</p>
       {(reset || status.legacy) && <label className="block text-sm">{reset ? 'Mật khẩu tài khoản SenExam' : 'Mật khẩu đồng bộ cũ'}
         <input className={field} required type="password" autoComplete={reset ? 'current-password' : 'off'} value={password} onChange={(event) => setPassword(event.target.value)} />
       </label>}
@@ -97,7 +98,7 @@ export default function ChatHistoryPin({ userId, reset = false }: { userId: stri
     {error && !status && <button type="button" className="underline" onClick={() => { setError(''); setRetry(retry + 1) }}>Thử lại</button>}
     {!reset && <div className="space-y-1">
       <button type="button" disabled={busy} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold"
-        onClick={() => { skippedAccounts.add(userId); setPin(''); setConfirm(''); setPassword(''); setSkipped(true) }}>
+        onClick={() => { skippedLogins.add(loginId); setPin(''); setConfirm(''); setPassword(''); setSkipped(true) }}>
         Tiếp tục mà không lưu lịch sử
       </button>
       <p className="text-xs text-slate-600 dark:text-slate-300">Tin nhắn trên thiết bị này chỉ hiển thị tạm. Chúng biến mất khi tải lại trang, đăng xuất hoặc mở khóa lịch sử.</p>

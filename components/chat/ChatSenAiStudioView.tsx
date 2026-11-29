@@ -20,6 +20,7 @@ import {
   Lightbulb,
   Copy,
   ChevronDown,
+  ChevronLeft,
   Bot,
   User,
   History,
@@ -67,9 +68,13 @@ const STARTER_PROMPTS = [
 export default function ChatSenAiStudioView({
   userId,
   isMobile = false,
+  onBack,
+  viewportBottomOffset = 0,
 }: {
   userId?: string | null
   isMobile?: boolean
+  onBack?: () => void
+  viewportBottomOffset?: number
 }) {
   const [sessions, setSessions] = useState<Session[]>([])
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
@@ -85,8 +90,15 @@ export default function ChatSenAiStudioView({
   const [editTitleText, setEditTitleText] = useState('')
   const [copiedId, setCopiedId] = useState<string | null>(null)
 
-  const messagesEndRef = useRef<HTMLDivElement>(null)
+  const messageListRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
   const dropdownRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const list = messageListRef.current
+    if (viewportBottomOffset > 0 && list && document.activeElement === inputRef.current) {
+      list.scrollTop = list.scrollHeight
+    }
+  }, [viewportBottomOffset])
   const selectionVersion = useRef(0)
   const sessionListKey = 'senai-studio:' + userId + ':sessions'
   const messagesKey = (id: string) => 'senai-studio:' + userId + ':messages:' + id
@@ -147,7 +159,8 @@ export default function ChatSenAiStudioView({
 
   // Cuộn xuống tin nhắn mới
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    const list = messageListRef.current
+    if (list) list.scrollTop = list.scrollHeight
   }, [messages, isSending])
 
   // Chọn một phiên
@@ -385,34 +398,42 @@ export default function ChatSenAiStudioView({
   const sendKey = getChatSendKey()
 
   return (
-    <div className="flex h-full w-full flex-col bg-slate-50 dark:bg-slate-950 overflow-hidden">
+    <div className="flex min-h-0 w-full flex-1 flex-col overflow-hidden bg-slate-50 dark:bg-slate-950">
       {/* 1. Header & Thanh chọn các phiên trò chuyện */}
-      <div className="flex items-center justify-between border-b border-slate-200/80 bg-white/80 px-4 py-3 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/80 z-20">
-        <div className="relative flex items-center gap-2" ref={dropdownRef}>
-          <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-gradient-to-tr from-emerald-500 to-teal-400 text-white shadow-md shadow-emerald-500/20">
+      <div onClickCapture={() => { if (isMobile) inputRef.current?.blur() }}
+        className={`z-20 flex shrink-0 items-center gap-1 border-b border-slate-200/80 bg-white/80 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/80 ${isMobile ? 'px-1.5 py-1' : 'px-4 py-3'}`}>
+        {onBack && <button type="button" onClick={onBack} aria-label="Quay lại danh sách hội thoại"
+          className="grid size-11 shrink-0 place-items-center rounded-xl text-slate-600 dark:text-slate-300">
+          <ChevronLeft className="size-6" />
+        </button>}
+        <div className={`flex min-w-0 flex-1 items-center gap-2 ${isMobile ? '' : 'relative'}`} ref={dropdownRef}>
+          <div className={`h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-tr from-emerald-500 to-teal-400 text-white shadow-md shadow-emerald-500/20 ${isMobile ? 'hidden min-[400px]:flex' : 'flex'}`}>
             <Sparkles className="h-5 w-5" />
           </div>
 
-          <div>
+          <div className="min-w-0">
             <button
               type="button"
               onClick={() => setShowSessionDropdown((prev) => !prev)}
-              className="flex items-center gap-1.5 text-left font-bold text-xs sm:text-sm text-slate-800 dark:text-slate-100 hover:text-emerald-600 dark:hover:text-emerald-400 transition"
+              className={`flex w-full items-center gap-1 text-left text-xs font-bold text-slate-800 transition hover:text-emerald-600 sm:text-sm dark:text-slate-100 dark:hover:text-emerald-400 ${isMobile ? 'min-h-11' : ''}`}
             >
-              <span className="truncate max-w-[180px] sm:max-w-[280px]">
-                {activeSession ? activeSession.title : 'Phiên trò chuyện mới'}
+              <span className="min-w-0">
+                {isMobile && <span className="block truncate">SenAI Studio</span>}
+                <span className={`block truncate ${isMobile ? 'text-[11px] font-medium text-slate-500 dark:text-slate-400' : 'max-w-[280px]'}`}>
+                  {activeSession ? activeSession.title : 'Phiên trò chuyện mới'}
+                </span>
               </span>
               <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
             </button>
-            <div className="flex items-center gap-1.5 text-[10px] text-slate-400 font-medium">
+            {!isMobile && <div className="flex items-center gap-1.5 text-[10px] text-slate-400 font-medium">
               <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
               <span>SenAI Studio · Lưu trữ vĩnh viễn</span>
-            </div>
+            </div>}
           </div>
 
           {/* Dropdown danh sách các phiên */}
           {showSessionDropdown && (
-            <div className="absolute top-full left-0 mt-2 w-72 sm:w-80 rounded-2xl border border-slate-200 bg-white p-2 shadow-2xl dark:border-slate-800 dark:bg-slate-900 z-50">
+            <div className={`absolute top-full z-50 mt-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-2xl dark:border-slate-800 dark:bg-slate-900 ${isMobile ? 'inset-x-2' : 'left-0 w-72 sm:w-80'}`}>
               <div className="flex items-center justify-between px-2 py-1.5 border-b border-slate-100 dark:border-slate-800">
                 <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
                   Lịch sử phiên chat ({sessions.length})
@@ -512,22 +533,24 @@ export default function ChatSenAiStudioView({
         </div>
 
         {/* Nút Tạo Phiên Mới & Công tắc DeepThink */}
-        <div className="flex items-center gap-2">
-          <SenAiModePicker mode={mode} onChange={setMode} disabled={isSending} />
+        <div className={`flex shrink-0 items-center ${isMobile ? 'gap-1' : 'gap-2'}`}>
+          <SenAiModePicker mode={mode} onChange={setMode} disabled={isSending} compact={isMobile} />
 
           <button
             type="button"
             onClick={handleNewSession}
-            className="flex items-center gap-1.5 rounded-2xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white shadow-md shadow-emerald-600/20 hover:bg-emerald-500 transition"
+            aria-label="Tạo phiên mới"
+            className={`flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 text-xs font-bold text-white shadow-md shadow-emerald-600/20 transition hover:bg-emerald-500 ${isMobile ? 'size-11' : 'px-3 py-1.5'}`}
           >
             <Plus className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Phiên mới</span>
+            {!isMobile && <span className="hidden sm:inline">Phiên mới</span>}
           </button>
         </div>
       </div>
 
       {/* 2. Khung hiển thị tin nhắn hoặc Starter Prompts */}
-      <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
+      <div ref={messageListRef} onClickCapture={() => { if (isMobile) inputRef.current?.blur() }}
+        className={`min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain ${isMobile ? 'p-2.5' : 'p-4 sm:p-6'}`}>
         {messages.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center max-w-2xl mx-auto py-8 text-center space-y-6">
             <div className="flex h-16 w-16 items-center justify-center rounded-3xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 shadow-lg">
@@ -573,7 +596,7 @@ export default function ChatSenAiStudioView({
             return (
               <div
                 key={msg.id}
-                className={`flex gap-3 ${isUser ? 'justify-end' : 'justify-start'}`}
+                className={`flex ${isMobile ? 'gap-2' : 'gap-3'} ${isUser ? 'justify-end' : 'justify-start'}`}
               >
                 {!isUser && (
                   <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-tr from-emerald-600 to-teal-400 text-white shadow-xs">
@@ -582,7 +605,7 @@ export default function ChatSenAiStudioView({
                 )}
 
                 <div
-                  className={`group relative max-w-[85%] sm:max-w-[75%] rounded-3xl p-4 shadow-xs ${
+                  className={`group relative min-w-0 [overflow-wrap:anywhere] rounded-2xl shadow-xs ${isMobile ? 'max-w-[89%] px-3 py-2.5' : 'max-w-[85%] p-4 sm:max-w-[75%]'} ${
                     isUser
                       ? 'bg-emerald-600 text-white rounded-br-xs'
                       : 'bg-white border border-slate-200/80 text-slate-800 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 rounded-bl-xs'
@@ -591,7 +614,7 @@ export default function ChatSenAiStudioView({
                   <ChatMessageContent content={msg.content} isSenAi={!isUser} isMe={isUser} />
 
                   {!isUser && (
-                    <div className="mt-2 flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition pt-1 border-t border-slate-100 dark:border-slate-800">
+                    <div className={`mt-2 flex items-center justify-end gap-1 border-t border-slate-100 pt-1 transition dark:border-slate-800 ${isMobile ? '' : 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100'}`}>
                       <button
                         type="button"
                         onClick={() => handleCopyMessage(msg.id, msg.content)}
@@ -635,27 +658,29 @@ export default function ChatSenAiStudioView({
           </div>
         )}
 
-        <div ref={messagesEndRef} />
       </div>
 
       {/* 3. Khung nhập liệu tin nhắn */}
-      <div className="border-t border-slate-200/80 bg-white/90 p-3 sm:p-4 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/90 z-10">
+      <div className={`z-10 shrink-0 border-t border-slate-200/80 bg-white/90 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/90 ${isMobile ? 'p-2' : 'p-3 sm:p-4'}`}>
         <SenAiFileControls state={attachment} disabled={isSending} />
         <form
           onPaste={(event) => { if (!isSending) attachment.paste(event) }}
           onSubmit={(e) => {
             e.preventDefault()
+            if (isMobile) inputRef.current?.focus({ preventScroll: true })
             handleSendMessage()
           }}
           className="flex items-center gap-2 max-w-4xl mx-auto"
         >
-          <div className="relative flex-1">
+          <div className="relative min-w-0 flex-1">
             <input
+              ref={inputRef}
               type="text"
+              aria-label="Câu hỏi cho SenAI"
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                   if (sendKey === 'enter' && !e.shiftKey) {
                     e.preventDefault()
                     handleSendMessage()
@@ -666,16 +691,18 @@ export default function ChatSenAiStudioView({
                 }
               }}
               placeholder={
-                deepThink
+                isMobile ? 'Hỏi SenAI…' : deepThink
                   ? 'Hỏi SenAI với tư duy phân tích sâu (Toán, Lý, Hóa, Văn)...'
                   : 'Nhập câu hỏi học tập, bài thi hoặc công thức Toán học...'
               }
-              className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs sm:text-sm text-slate-900 placeholder-slate-400 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-white dark:placeholder-slate-500"
+              className={`w-full select-text rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-slate-900 placeholder-slate-400 focus:border-emerald-500 focus:bg-white focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-white dark:placeholder-slate-500 ${isMobile ? 'text-base' : 'text-sm'}`}
             />
           </div>
 
           <button
             type="submit"
+            aria-label="Gửi câu hỏi"
+            onMouseDown={(event) => { if (isMobile) event.preventDefault() }}
             disabled={(!inputText.trim() && !attachment.files.length) || isSending || loadingSession}
             className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-600 text-white shadow-md shadow-emerald-600/30 hover:bg-emerald-500 disabled:opacity-40 transition"
           >

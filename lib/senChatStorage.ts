@@ -95,6 +95,7 @@ export interface SenChatConversation {
   epoch?: number
   role?: 'owner' | 'admin' | 'member'
   avatarUrl?: string
+  groupProfileUpdatedAt?: number
 }
 
 export type ChatWallpaperId = 'default' | 'aurora' | 'sunset' | 'midnight' | 'emerald' | 'sakura'

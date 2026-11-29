@@ -977,7 +977,19 @@ export async function triggerFullDeviceSync(
           : rawLocalConvs
         const localIds = new Set(localConvs.map((c: any) => c?.id).filter(Boolean))
         syncedConversationsCount = remoteConvs.filter((rc: any) => rc?.id && !localIds.has(rc.id)).length
-        const reconciledConvs = reconcileConversations(localConvs, remoteConvs)
+        const serverGroups = new Map(remoteConvs.filter((conversation) => conversation.isGroup)
+          .map((conversation) => [conversation.id, conversation]))
+        const reconciledConvs = reconcileConversations(localConvs, remoteConvs).map((conversation) => {
+          const group = hasAuthoritativeServerGroups && serverGroups.get(conversation.id)
+          if (!group) return conversation
+          return {
+            ...conversation,
+            partnerName: group.partnerName,
+            avatarUrl: group.avatarUrl,
+            partnerAvatar: group.partnerAvatar,
+            groupProfileUpdatedAt: group.updatedAt,
+          }
+        })
         if (typeof localStorage !== 'undefined') {
           try {
             replaceLocalConversations(reconciledConvs)

@@ -66,10 +66,9 @@ export async function saveSecureCryptoKey(keyId: string, keyObject: any): Promis
   const db = await openKeyStore()
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite')
-    const store = tx.objectStore(STORE_NAME)
-    const req = store.put({ keyId, keyObject, savedAt: Date.now() })
-    req.onsuccess = () => resolve()
-    req.onerror = () => reject(req.error)
+    tx.oncomplete = () => { db.close(); resolve() }
+    tx.onabort = () => { db.close(); reject(tx.error) }
+    tx.objectStore(STORE_NAME).put({ keyId, keyObject, savedAt: Date.now() })
   })
 }
 
