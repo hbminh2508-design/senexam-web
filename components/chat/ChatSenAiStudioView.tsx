@@ -69,12 +69,10 @@ export default function ChatSenAiStudioView({
   userId,
   isMobile = false,
   onBack,
-  viewportBottomOffset = 0,
 }: {
   userId?: string | null
   isMobile?: boolean
   onBack?: () => void
-  viewportBottomOffset?: number
 }) {
   const [sessions, setSessions] = useState<Session[]>([])
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
@@ -95,10 +93,13 @@ export default function ChatSenAiStudioView({
   const dropdownRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const list = messageListRef.current
-    if (viewportBottomOffset > 0 && list && document.activeElement === inputRef.current) {
-      list.scrollTop = list.scrollHeight
-    }
-  }, [viewportBottomOffset])
+    if (!isMobile || !list) return
+    const observer = new ResizeObserver(() => {
+      if (document.activeElement === inputRef.current) list.scrollTop = list.scrollHeight
+    })
+    observer.observe(list)
+    return () => observer.disconnect()
+  }, [isMobile])
   const selectionVersion = useRef(0)
   const sessionListKey = 'senai-studio:' + userId + ':sessions'
   const messagesKey = (id: string) => 'senai-studio:' + userId + ':messages:' + id

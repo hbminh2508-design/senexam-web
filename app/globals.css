@@ -773,6 +773,32 @@ body:has([data-sen-mobile-nav]) [data-sen-floating-button] {
   display: none;
 }
 
+html:has([data-sen-mobile-chat-frame]),
+body:has([data-sen-mobile-chat-frame]) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+body:has([data-sen-mobile-chat-frame]) {
+  position: fixed;
+  inset: 0;
+}
+
+.sen-mobile-chat-frame {
+  position: fixed;
+  inset-inline: 0;
+  top: var(--sen-chat-viewport-top, 0px);
+  height: var(--sen-chat-viewport-height, 100dvh);
+  max-width: 480px;
+  margin-inline: auto;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.sen-mobile-chat-frame[data-sen-chat-keyboard-open] {
+  padding-bottom: 0;
+}
+
 .sen-chat-swipe-row {
   position: relative;
   touch-action: pan-y pinch-zoom;

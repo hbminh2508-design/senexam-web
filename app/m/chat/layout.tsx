@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import ChatMobileViewport from '@/components/chat/ChatMobileViewport'
 
 export const metadata: Metadata = {
   title: 'Sen Chat Mobile | Nhắn Tin Mã Hóa E2EE',
@@ -11,9 +12,5 @@ export default function MobileChatLayout({
 }: {
   children: React.ReactNode
 }) {
-  return (
-    <div className="shrink-0 flex flex-col w-full h-[calc(100dvh-env(safe-area-inset-top,0px))] min-h-0 overflow-hidden pb-[env(safe-area-inset-bottom,0px)] bg-slate-50 dark:bg-slate-950">
-      {children}
-    </div>
-  )
+  return <ChatMobileViewport>{children}</ChatMobileViewport>
 }

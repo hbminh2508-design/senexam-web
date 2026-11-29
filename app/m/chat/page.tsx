@@ -229,10 +229,6 @@ function MobileChatPageInner() {
   const [showAiSuggestions, setShowAiSuggestions] = useState(false)
   const [aiSuggestions, setAiSuggestions] = useState<any[]>([])
 
-  // Safari can pan the visible viewport as well as resize it when opening the keyboard.
-  const [{ top: viewportTopOffset, bottom: viewportBottomOffset }, setViewportInsets] = useState({ top: 0, bottom: 0 })
-  const mobileChatRef = useRef<HTMLDivElement>(null)
-
   // Trạng thái khóa ứng dụng (PIN & Sinh trắc học)
   const [isLocked, setIsLocked] = useState(false)
   const [appLockConfig, setAppLockConfig] = useState<{ enabled: boolean; pinLength: number } | null>(null)
@@ -274,31 +270,37 @@ function MobileChatPageInner() {
   const pendingAttachments = attachments.jobs.filter((job) => job.conversationId === selectedConvId)
   const newestAttachmentId = pendingAttachments[pendingAttachments.length - 1]?.id
   const messageListRef = useRef<HTMLDivElement>(null)
+  const chatInputRef = useRef<HTMLTextAreaElement>(null)
   const lastMessageId = messages[messages.length - 1]?.id
   useLayoutEffect(() => {
     const list = messageListRef.current
     if (list && !list.querySelector('[data-reply-target]')) list.scrollTop = list.scrollHeight
-  }, [selectedConvId, lastMessageId, newestAttachmentId, viewportTopOffset, viewportBottomOffset])
+  }, [view, selectedConvId, lastMessageId, newestAttachmentId])
 
   const replyTargetId = replyingToMessage?.id
   useLayoutEffect(() => {
     const list = messageListRef.current
     const target = replyTargetId && document.getElementById(`msg-${replyTargetId}`)
-    if (!list || !target || !list.contains(target)) return
+    if (!list) return
+    const activeTarget = target && list.contains(target) ? target : null
 
-    const centerReply = () => {
+    const keepMessageVisible = () => {
       if (!list.clientHeight) return
-      const message = target.getBoundingClientRect()
+      if (!activeTarget) {
+        if (document.activeElement === chatInputRef.current) list.scrollTop = list.scrollHeight
+        return
+      }
+      const message = activeTarget.getBoundingClientRect()
       const viewportTop = list.getBoundingClientRect().top + list.clientTop
       const gap = Math.max(8, (list.clientHeight - message.height) / 2)
       list.scrollTop += message.top - viewportTop - gap
     }
-    centerReply()
-    const observer = new ResizeObserver(centerReply)
+    if (activeTarget) keepMessageVisible()
+    const observer = new ResizeObserver(keepMessageVisible)
     observer.observe(list)
-    observer.observe(target)
+    if (activeTarget) observer.observe(activeTarget)
     return () => observer.disconnect()
-  }, [view, replyTargetId, lastMessageId, viewportTopOffset, viewportBottomOffset])
+  }, [view, selectedConvId, replyTargetId, lastMessageId])
 
   const swipeReply = useSenChatSwipeReply()
   const [historyLimit, setHistoryLimit] = useState(60)
@@ -313,7 +315,6 @@ function MobileChatPageInner() {
     setHistoryLimit(messages.length - visibleHistoryStart + 60)
     requestAnimationFrame(() => { if (list) list.scrollTop = top + list.scrollHeight - before })
   }
-  const chatInputRef = useRef<HTMLTextAreaElement>(null)
   const deviceId = useMemo(() => getOrCreateDeviceId(), [])
 
   // 🔄 Đồng bộ ngầm liên tục giữa các thiết bị (Silent Continuous Background Sync - không hiện thông báo)
@@ -652,32 +653,6 @@ function MobileChatPageInner() {
     showSafetyModal,
     showSetupPinModal,
   ])
-
-  useLayoutEffect(() => {
-    const root = mobileChatRef.current
-    const viewport = window.visualViewport
-    if (!root || !viewport) return
-
-    const updateInsets = () => {
-      const bounds = root.getBoundingClientRect()
-      const visualBottom = viewport.offsetTop + viewport.height
-      const top = viewport.scale === 1 ? Math.max(0, Math.round(viewport.offsetTop - bounds.top)) : 0
-      const bottom = viewport.scale === 1 ? Math.max(0, Math.round(bounds.bottom - visualBottom)) : 0
-      setViewportInsets((insets) => insets.top === top && insets.bottom === bottom ? insets : { top, bottom })
-    }
-    updateInsets()
-    const observer = new ResizeObserver(updateInsets)
-    observer.observe(root)
-    viewport.addEventListener('resize', updateInsets)
-    viewport.addEventListener('scroll', updateInsets)
-    window.addEventListener('scroll', updateInsets, { passive: true })
-    return () => {
-      observer.disconnect()
-      viewport.removeEventListener('resize', updateInsets)
-      viewport.removeEventListener('scroll', updateInsets)
-      window.removeEventListener('scroll', updateInsets)
-    }
-  }, [view, isLocked, currentUser?.id])
 
   useEffect(() => {
     let stopped = false
@@ -1081,7 +1056,7 @@ function MobileChatPageInner() {
       return '@Sen '
     })
     setShowAiSuggestions(false)
-    chatInputRef.current?.focus()
+    chatInputRef.current?.focus({ preventScroll: true })
   }
 
   // Gửi nút Thích (Like)
@@ -1472,8 +1447,7 @@ function MobileChatPageInner() {
   }
 
   return (
-    <div ref={mobileChatRef} className="relative flex min-h-0 w-full flex-1 flex-col overflow-hidden select-none bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-      style={view === 'conversation' ? { paddingTop: viewportTopOffset, paddingBottom: viewportBottomOffset } : undefined}>
+    <div className="relative flex min-h-0 w-full flex-1 flex-col overflow-hidden select-none bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">
       <ChatGroupInviteJoin />
       {/* ⚠️ BANNER THÔNG BÁO MẤT MẠNG & HÀNG ĐỢI GỬI LẠI IDEMPOTENT */}
       {!isOnline && (
@@ -1757,7 +1731,7 @@ function MobileChatPageInner() {
           ======================================================================= */}
       {(view === 'conversation' || view === 'room-info') && activeConversation && (
         activeConversation.id === SENAI_STUDIO_CONVERSATION_ID ? (
-          <ChatSenAiStudioView key={currentUser.id} userId={currentUser.id} isMobile viewportBottomOffset={viewportBottomOffset}
+          <ChatSenAiStudioView key={currentUser.id} userId={currentUser.id} isMobile
             onBack={() => { setSelectedConvId(null); setView('list') }} />
         ) : (
         <div
