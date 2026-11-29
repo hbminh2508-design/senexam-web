@@ -12,6 +12,7 @@ import { getChatConversation, pullChatInbox, resumeChatOutbox } from '@/lib/senC
 import { isSenChatPage } from '@/lib/senChatConversationLink'
 import { isSessionLocked } from '@/lib/senChatMobileSecurity'
 import { getLocalMessages, getLocalSenChatUser, isUserBlocked, saveLocalConversation, saveLocalMessage, restoreLegacySenChatHistory } from '@/lib/senChatStorage'
+import { startHistoryVault } from '@/lib/senChatHistoryVault'
 import { supabase } from '@/lib/supabaseClient'
 import type { SenChatConversation } from '@/lib/senChatStorage'
 
@@ -89,6 +90,7 @@ export default function SenChatRuntime() {
   }, [])
 
   const userId = user?.id
+  useEffect(() => { if (userId) return startHistoryVault(userId) }, [userId])
   useEffect(() => {
     setIncoming(null)
     setActive(null)

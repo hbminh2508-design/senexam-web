@@ -1,5 +1,9 @@
 'use client'
 
+import { senChatTypingEnabled, setSenChatTypingEnabled } from '@/lib/useSenChatTyping'
+import { flushHistoryVault } from '@/lib/senChatHistoryVault'
+import ChatHistoryVaultControls from './ChatHistoryVaultControls'
+
 import React, { useState, useEffect } from 'react'
 import {
   X,
@@ -276,6 +280,7 @@ export default function ChatSettingsModal({
   // Xóa hồ sơ phiên cục bộ. Lịch sử vẫn nằm trong kho riêng của tài khoản.
   const handleLogout = async () => {
     try {
+      if (currentUser?.id) await flushHistoryVault(currentUser.id)
       clearLocalSenChatUser()
       await supabase.auth.signOut()
     } catch (e) {
@@ -458,6 +463,11 @@ export default function ChatSettingsModal({
           {activeTab === 'preferences' && (
             <div className="space-y-6">
               {/* Cỡ chữ hiển thị tin nhắn */}
+              {currentUser?.id && <ChatHistoryVaultControls key={currentUser.id} userId={currentUser.id} />}
+              <label className="flex items-center justify-between gap-2 rounded-2xl border border-slate-200 p-4 text-sm dark:border-slate-700">
+                Báo cho người khác khi tôi đang soạn
+                <input type="checkbox" defaultChecked={senChatTypingEnabled()} onChange={(event) => setSenChatTypingEnabled(event.target.checked)} />
+              </label>
               {onToggleTheme && <button type="button" onClick={onToggleTheme} aria-pressed={darkTheme}
                 className="flex w-full items-center justify-between rounded-2xl border border-slate-200 p-4 text-sm font-semibold dark:border-slate-700">
                 <span>Giao diện</span><span>{darkTheme ? 'Chế độ tối' : 'Chế độ sáng'}</span>

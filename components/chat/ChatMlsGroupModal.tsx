@@ -52,6 +52,7 @@ interface ChatMlsGroupModalProps {
   conversationId?: string | null
   groupTitle?: string
   groupAvatar?: string
+  initialRole?: 'owner' | 'admin' | 'member'
   currentUserId: string
   currentUserEmail: string
   userPlanTier?: string | null
@@ -69,6 +70,7 @@ export default function ChatMlsGroupModal({
   conversationId,
   groupTitle = '',
   groupAvatar = '',
+  initialRole = 'member',
   currentUserId,
   currentUserEmail,
   userPlanTier,
@@ -85,7 +87,7 @@ export default function ChatMlsGroupModal({
 
   // Trạng thái quản lý nhóm
   const [members, setMembers] = useState<MlsMember[]>([])
-  const [myRole, setMyRole] = useState<'owner' | 'admin' | 'member'>('member')
+  const [myRole, setMyRole] = useState<'owner' | 'admin' | 'member'>(initialRole)
   const [groupStorage, setGroupStorage] = useState<{
     usedBytes: number
     maxQuotaBytes: number
@@ -562,7 +564,10 @@ export default function ChatMlsGroupModal({
                       ctx.fillStyle = '#fff'
                       ctx.fillRect(0, 0, 192, 192)
                       ctx.drawImage(image, (image.naturalWidth - size) / 2, (image.naturalHeight - size) / 2, size, size, 0, 0, 192, 192)
-                      setNewAvatar(canvas.toDataURL('image/jpeg', 0.75))
+                      let avatar = canvas.toDataURL('image/jpeg', 0.75)
+                      if (avatar.length > 48000) avatar = canvas.toDataURL('image/jpeg', 0.55)
+                      if (avatar.length > 48000 || !avatar.startsWith('data:image/jpeg;base64,')) throw new Error('Không thể tạo ảnh nhóm. Hãy thử ảnh khác.')
+                      setNewAvatar(avatar)
                     } catch (error) {
                       setErrorMsg(error instanceof Error ? error.message : 'Không đọc được ảnh đã chọn.')
                     } finally {

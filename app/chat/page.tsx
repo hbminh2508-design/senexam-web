@@ -1,5 +1,8 @@
 'use client'
 
+import { useSenChatTyping } from '@/lib/useSenChatTyping'
+import { useSenChatSwipeReply } from '@/lib/useSenChatSwipeReply'
+
 import { bindSenChatAccount, getSenChatAccount, senChatAccountKey } from '@/lib/senChatAccount.mjs'
 
 import { senChatLoginReturnUrl, useSenChatConversationLink } from '@/lib/senChatConversationLink'
@@ -217,6 +220,21 @@ export default function SenChatPage() {
   // 📞 WebRTC E2EE Calls
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
+  const lastMessageId = messages[messages.length - 1]?.id
+  const scrollMessagesToBottom = () => {
+    const list = messagesEndRef.current?.parentElement
+    if (list) list.scrollTop = list.scrollHeight
+  }
+  const swipeReply = useSenChatSwipeReply()
+  const [historyLimit, setHistoryLimit] = useState(60)
+  useEffect(() => setHistoryLimit(60), [selectedConvId])
+  const showOlderMessages = () => {
+    const list = messagesEndRef.current?.parentElement
+    const before = list?.scrollHeight || 0
+    const top = list?.scrollTop || 0
+    setHistoryLimit((limit) => limit + 60)
+    requestAnimationFrame(() => { if (list) list.scrollTop = top + list.scrollHeight - before })
+  }
   const fileInputRef = useRef<HTMLInputElement>(null)
   const imageInputRef = useRef<HTMLInputElement>(null)
   const deviceId = useMemo(() => getOrCreateDeviceId(), [])
@@ -683,11 +701,7 @@ export default function SenChatPage() {
     }
   }, [selectedConvId])
 
-  // Tự động cuộn xuống cuối khi có tin nhắn mới
-  useEffect(() => {
-    const list = messagesEndRef.current?.parentElement
-    if (list) list.scrollTop = list.scrollHeight
-  }, [messages])
+  useEffect(scrollMessagesToBottom, [selectedConvId, lastMessageId])
 
   useEffect(() => {
     if (!currentUser?.id) return
@@ -1145,6 +1159,7 @@ export default function SenChatPage() {
   }, [conversations])
 
   const activeConv = conversations.find((c) => c.id === selectedConvId)
+  const typingCount = useSenChatTyping(currentUser?.id, activeConv, inputText)
   useSenChatConversationLink(currentUser?.id, conversations, activeConv, (id) => {
     setSelectedConvId(id)
     setActiveRailTab('messages')
@@ -1831,6 +1846,7 @@ export default function SenChatPage() {
               className="flex-1 overflow-y-auto overscroll-contain transform-gpu p-4 space-y-3"
               style={{ WebkitOverflowScrolling: 'touch' }}
             >
+              {displayedMessages.length > historyLimit && <button type="button" onClick={showOlderMessages} className="mx-auto block rounded-xl bg-sky-100 px-3 py-2 text-xs font-bold text-sky-800">Xem thêm tin trước</button>}
               {displayedMessages.length === 0 ? (
                 <div className="flex h-full flex-col items-center justify-center text-center text-slate-400">
                   <ShieldCheck className="h-12 w-12 text-emerald-500/40" />
@@ -1844,7 +1860,7 @@ export default function SenChatPage() {
                   </p>
                 </div>
               ) : (
-                displayedMessages.map((msg) => {
+                displayedMessages.slice(-historyLimit).map((msg) => {
                   const isMe = msg.senderId === currentUser?.id
                   const textParts = parseMessageLinks(msg.content)
 
@@ -1865,6 +1881,7 @@ export default function SenChatPage() {
                       }}
                       onTouchStart={(e) => {
                         if (msg.type === 'system') return
+                        swipeReply.start(e)
                         startLongPress(e, (tx, ty) =>
                           setContextMenu({
                             isOpen: true,
@@ -1876,8 +1893,11 @@ export default function SenChatPage() {
                         )
                       }}
                       onTouchMove={moveLongPress}
-                      onTouchEnd={cancelLongPress}
-                      onTouchCancel={cancelLongPress}
+                      onTouchEnd={(event) => {
+                        if (!longPressTriggeredRef.current) swipeReply.finish(event, () => setReplyingToMessage(msg))
+                        cancelLongPress()
+                      }}
+                      onTouchCancel={() => { swipeReply.cancel(); cancelLongPress() }}
                       onClick={() => {
                         if (longPressTriggeredRef.current) {
                           longPressTriggeredRef.current = false
@@ -1899,7 +1919,7 @@ export default function SenChatPage() {
                           {msg.missedCall && activeConv && <button type="button" className="font-semibold text-sky-700 underline dark:text-sky-300" onClick={() => startChatCall(activeConv, msg.missedCall!)}>Gọi lại</button>}
                         </div>
                       ) : (
-                        <div className="flex items-end gap-1.5 max-w-[80%]">
+                        <div className="flex min-w-0 items-end gap-1.5 max-w-[80%] [overflow-wrap:anywhere]">
                           {!isMe && (
                             <div className="h-7 w-7 shrink-0 rounded-xl overflow-hidden shadow-xs mb-1">
                               {msg.isSenAi || msg.senderId === 'senai' ? (
@@ -2080,7 +2100,7 @@ export default function SenChatPage() {
                         )}
 
                         {/* Message Action Bar (Reply, Reaction, Recall) */}
-                        <div className={`${activeTouchMessageId === msg.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'} transition flex items-center gap-0.5`}>
+                        <div className={`${activeTouchMessageId === msg.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'} transition flex max-w-full flex-wrap items-center gap-0.5 sm:shrink-0 group-focus-within:opacity-100 ${isMe ? 'sm:order-first' : ''}`}>
                           <button
                             type="button"
                             onClick={() => setReplyingToMessage(msg)}
@@ -2102,6 +2122,20 @@ export default function SenChatPage() {
                             </button>
                           ))}
 
+                          <details className="relative">
+                            <summary aria-label="Thêm emoji" className="cursor-pointer list-none rounded-lg px-1 text-xs font-bold text-slate-500">＋</summary>
+                            <form className="absolute bottom-full right-0 z-20 flex w-40 gap-1 rounded-xl bg-white p-2 shadow-lg dark:bg-slate-800" onSubmit={(event) => {
+                              event.preventDefault()
+                              const value = String(new FormData(event.currentTarget).get('emoji') || '').trim()
+                              if (!/^(?:\p{Regional_Indicator}{2}|\p{Extended_Pictographic}(?:[\uFE0F\p{Emoji_Modifier}]|\u200D\p{Extended_Pictographic})*)$/u.test(value)) return
+                              handleAddReaction(msg.id, value)
+                              event.currentTarget.reset()
+                            }}>
+                              <input name="emoji" maxLength={24} aria-label="Nhập emoji từ bàn phím hệ điều hành" placeholder="Emoji" className="min-w-0 flex-1 rounded border bg-transparent px-1 text-xs" />
+                              <button type="submit" className="text-xs font-bold text-sky-700">Thả</button>
+                            </form>
+                          </details>
+
                           {isMe && (
                             <button
                               type="button"
@@ -2119,7 +2153,8 @@ export default function SenChatPage() {
                   )
                 })
               )}
-              <div ref={messagesEndRef} />
+              {typingCount > 0 && <p role="status" className="text-xs text-slate-500">{typingCount === 1 ? 'Đang soạn tin…' : typingCount + ' người đang soạn tin…'}</p>}
+            <div ref={messagesEndRef} />
             </div>
 
             {/* Trích dẫn khi đang trả lời */}
@@ -2388,7 +2423,7 @@ export default function SenChatPage() {
           renderGroupManagement={activeConv.isGroup ? (section) => (
             <ChatMlsGroupModal key={activeConv.id + section} embedded section={section} isOpen
               onClose={() => setShowInfoSidebar(false)} conversationId={activeConv.id}
-              groupTitle={activeConv.partnerName} groupAvatar={activeConv.avatarUrl}
+              groupTitle={activeConv.partnerName} groupAvatar={activeConv.avatarUrl || activeConv.partnerAvatar} initialRole={activeConv.role}
               currentUserId={currentUser?.id || ''} currentUserEmail={currentUser?.email || ''}
               onGroupUpdated={() => setConversations(ensureSenAiStudioInConversations(getLocalConversations()))}
               onGroupLeft={() => { setShowInfoSidebar(false); setSelectedConvId(SENAI_STUDIO_CONVERSATION_ID); setConversations(ensureSenAiStudioInConversations(getLocalConversations())) }}

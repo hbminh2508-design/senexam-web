@@ -40,7 +40,7 @@ test('Rose, Tulip and Orchid map to provider thinking levels without losing atta
   }
   assert.deepEqual(requests.map((body) => body.config.thinkingConfig.thinkingLevel), ['LOW', 'MEDIUM', 'HIGH'])
   for (const request of requests) {
-    assert.match(request.config.systemInstruction, /Sen Chat hiện là 1\.2\.1/)
+    assert.match(request.config.systemInstruction, /Sen Chat hiện là 1\.3\.0/)
     const parts = request.contents.at(-1).parts
     assert.ok(parts.some((part) => part.text?.includes('Mã ghi chú: 731')))
     assert.ok(parts.some((part) => part.inlineData?.data === 'JVBERg=='))

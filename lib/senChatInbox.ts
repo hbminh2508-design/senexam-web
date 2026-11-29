@@ -173,7 +173,7 @@ export async function pullChatInbox(userId: string, activeConversation: string |
     if (incoming.reactionUpdate) {
       const { messageId, emoji, count, updatedAt } = incoming.reactionUpdate
       if (typeof messageId === 'string' && messageId.length <= 100 && typeof emoji === 'string' && emoji.length <= 24 &&
-        /\p{Extended_Pictographic}/u.test(emoji) &&
+        /[\p{Extended_Pictographic}\p{Regional_Indicator}]/u.test(emoji) &&
         Number.isInteger(count) && count >= 0 && count <= 99 && Number.isSafeInteger(updatedAt) && updatedAt <= Date.now() + 300000) {
         if (getLocalMessages(conversationId).some((message) => message.id === messageId)) {
           applyChatReaction(conversationId, messageId, sender, { emoji, count, updatedAt })

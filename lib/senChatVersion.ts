@@ -4,7 +4,8 @@
  * Quy ước: Phiên bản chỉ sửa lỗi ghi tiêu đề "Bắt lại những con bò đang bay trên các vì sao".
  */
 
-export const SEN_CHAT_CURRENT_VERSION = '1.2.1'
+export const SEN_CHAT_CURRENT_VERSION = '1.3.0'
+export const SEN_CHAT_BUILD = '2026.1105'
 
 export interface SenChatChangelogEntry {
   version: string
@@ -17,10 +18,23 @@ export interface SenChatChangelogEntry {
 
 export const SEN_CHAT_CHANGELOG: SenChatChangelogEntry[] = [
   {
+    version: '1.3.0',
+    releaseDate: '29/11/2026',
+    title: 'Đồng bộ lịch sử và nâng cấp hội thoại · Build 2026.1105',
+    isLatest: true,
+    changes: [
+      'Kho lịch sử cá nhân và nhóm mã hóa trên máy chủ, tự đồng bộ sau khi mở khóa trên từng thiết bị.',
+      'Thêm đường truyền tín hiệu dự phòng cho cuộc gọi 1:1 và thu nhỏ điều khiển cuộc gọi về góc màn hình.',
+      'Sửa thứ tự gói nét vẽ và mở bảng chung trực tiếp từ cuộc gọi nhóm.',
+      'Vuốt sang phải để trả lời, xem thêm tin cũ theo trang và giữ vị trí cuộn khi mở thông tin hội thoại.',
+      'Thêm trạng thái đang soạn có thể tắt, cải thiện chọn ảnh nhóm và bố trí phản ứng ở bên trái tin đã gửi trên desktop.',
+    ],
+  },
+  {
     version: '1.2.1',
     releaseDate: '28/11/2026',
     title: 'SenAI 2 và cập nhật trải nghiệm Sen Chat',
-    isLatest: true,
+    isLatest: false,
     changes: [
       'SenAI 2 có Rose (Low), Tulip (Medium), Orchid (High) và kiến thức đã xác nhận về SenExam.',
       'Dán ảnh, chọn ảnh, PDF và tệp văn bản để hỏi SenAI trong Studio hoặc bong bóng hợp nhất.',

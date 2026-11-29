@@ -436,6 +436,7 @@ export function saveLocalMessages(conversationId: string, messages: SenChatMessa
     return previous
   }, undefined)
   updateConversationPreview(conversationId, latest)
+  window.dispatchEvent?.(new Event('sen-chat-history-change'))
 }
 
 export function deleteLocalMessage(conversationId: string, messageId: string): void {

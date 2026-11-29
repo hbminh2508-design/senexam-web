@@ -27,7 +27,8 @@ export default function ChatWhiteboard({ callId, userId, room, mode, visible, on
   const committedFrame = useRef<{ element: HTMLCanvasElement; key: string } | null>(null)
   const activeFrame = useRef<{ element: HTMLCanvasElement; key: string; lengths: Map<BoardPoint[], number> } | null>(null)
   const entries = useRef(new Map<string, BoardEntry>())
-  const previews = useRef(new Map<string, { points: BoardPoint[]; color: string; author: string }>())
+  const previews = useRef(new Map<string, { points: BoardPoint[]; color: string; author: string; chunks: Map<number, BoardPoint[]> }>())
+  const packetQueue = useRef(Promise.resolve())
   const strokePaths = useRef(new WeakMap<BoardPoint[], Path2D>())
   const cursor = useRef<BoardEntry | null>(null)
   const view = useRef({ x: 0, y: 0, scale: 1 })
@@ -62,9 +63,10 @@ export default function ChatWhiteboard({ callId, userId, room, mode, visible, on
 
   const publish = useCallback((packet: BoardPacket, destinationIdentities?: string[]) => {
     if (!shared || !room) return
-    void room.localParticipant.publishData(new TextEncoder().encode(JSON.stringify(packet)), {
+    const data = new TextEncoder().encode(JSON.stringify(packet))
+    packetQueue.current = packetQueue.current.then(() => room.localParticipant.publishData(data, {
       reliable: true, topic: boardDataTopic, destinationIdentities,
-    }).catch(() => {})
+    })).catch(() => {})
   }, [shared, room])
 
   const paint = useCallback((element: HTMLCanvasElement, width: number, height: number, ratio: number,
@@ -211,9 +213,16 @@ export default function ChatWhiteboard({ callId, userId, room, mode, visible, on
         } else if (packet.type === 'item') {
           if (packet.item.kind === 'undo' && entries.current.get(packet.item.target)?.author_id !== author) return
           keepEntry({ id: packet.id, author_id: author, item: packet.item, created_at: '' })
-        } else if (packet.type === 'points' && packet.offset === (preview?.points.length ?? 0)) {
-          if (preview) preview.points.push(...packet.points)
-          else previews.current.set(packet.id, { points: packet.points, color: packet.color, author })
+        } else if (packet.type === 'points') {
+          if (!preview && previews.current.size >= 100) return
+          const stroke = preview || { points: [], color: packet.color, author, chunks: new Map<number, BoardPoint[]>() }
+          if (packet.offset >= stroke.points.length) stroke.chunks.set(packet.offset, packet.points)
+          while (stroke.chunks.has(stroke.points.length)) {
+            const offset = stroke.points.length
+            stroke.points.push(...stroke.chunks.get(offset)!)
+            stroke.chunks.delete(offset)
+          }
+          previews.current.set(packet.id, stroke)
         }
       }
       scheduleDraw()

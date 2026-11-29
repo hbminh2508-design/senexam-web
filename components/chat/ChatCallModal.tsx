@@ -394,11 +394,14 @@ export default function ChatCallModal({
   }, [])
 
   const sendPeerSignal = useCallback(async (signal: PeerSignal) => {
-    const status = await signalChannel.current?.send({
+    const signalId = crypto.randomUUID()
+    const callId = callIdRef.current
+    const relay = chatRequest('call-signals?callId=' + callId, { signalId, signal }, 'POST', currentUserId)
+    const realtime = signalChannel.current?.send({
       type: 'broadcast', event: 'call_signal',
-      payload: { senderId: currentUserId, receiverId: partnerId, signal },
-    })
-    if (status !== 'ok') throw new Error('Không thể gửi tín hiệu cuộc gọi.')
+      payload: { senderId: currentUserId, receiverId: partnerId, signalId, signal },
+    }).then((result) => { if (result !== 'ok') throw new Error('Tín hiệu realtime thất bại.') })
+    await Promise.any(realtime ? [relay, realtime] : [relay])
   }, [currentUserId, partnerId])
 
   const writeSummary = useCallback(() => {
@@ -433,6 +436,7 @@ export default function ChatCallModal({
     let cancelled = false
     let heartbeat: ReturnType<typeof setInterval> | undefined
     let poll: ReturnType<typeof setTimeout> | undefined
+    let signalPoll: ReturnType<typeof setTimeout> | undefined
     let timeout: ReturnType<typeof setTimeout> | undefined
     let closeTimer: ReturnType<typeof setTimeout> | undefined
     let readyChannel: RealtimeChannel | undefined
@@ -645,7 +649,10 @@ export default function ChatCallModal({
           setNetworkState('reconnecting')
           setCallStatus('reconnecting')
           setStatusMessage('Đang kết nối lại cuộc gọi')
-          if (!isIncoming) pc.restartIce()
+          if (!isIncoming && pc.connectionState === 'failed') {
+            pc.restartIce()
+            void offer().catch(failSignal)
+          }
         }
       }
 
@@ -664,10 +671,10 @@ export default function ChatCallModal({
       await supabase.realtime.setAuth(auth.access_token)
       if (cancelled || ending.current) return
       let signalQueue = Promise.resolve()
-      readyChannel = supabase.channel('sen-call:' + id, { config: { private: true, broadcast: { ack: true } } })
-        .on('broadcast', { event: 'call_signal' }, ({ payload }) => {
-          if (payload.senderId !== partnerId || payload.receiverId !== currentUserId) return
-          const signal = payload.signal as PeerSignal
+      const receivedSignals = new Set<string>()
+      const receiveSignal = (signal: PeerSignal, signalId?: string) => {
+          if (!signal || (signalId && receivedSignals.has(signalId))) return
+          if (signalId) receivedSignals.add(signalId)
           signalQueue = signalQueue.then(async () => {
             if (cancelled || ending.current) return
             if (signal.type === 'candidate') {
@@ -687,14 +694,39 @@ export default function ChatCallModal({
               if (pc.localDescription?.type === 'answer') await sendPeerSignal({ type: 'answer', sdp: pc.localDescription.toJSON() })
             }
           }).catch(failSignal)
+      }
+      readyChannel = supabase.channel('sen-call:' + id, { config: { private: true, broadcast: { ack: true } } })
+        .on('broadcast', { event: 'call_signal' }, ({ payload }) => {
+          if (payload.senderId === partnerId && payload.receiverId === currentUserId) {
+            receiveSignal(payload.signal as PeerSignal, payload.signalId)
+          }
         })
       signalChannel.current = readyChannel
-      const subscribed = new Promise<void>((resolve, reject) => {
+      const subscribed = new Promise<void>((resolve) => {
+        const fallback = setTimeout(resolve, 1200)
         readyChannel!.subscribe((status) => {
-          if (status === 'SUBSCRIBED') resolve()
-          else if (status !== 'CLOSED') reject(new Error('Không thể kết nối kênh tín hiệu cuộc gọi.'))
+          if (status === 'SUBSCRIBED' || status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+            clearTimeout(fallback)
+            resolve()
+          }
         })
       })
+      let signalCursor = '0'
+      const pullSignals = async () => {
+        if (cancelled || ending.current) return
+        try {
+          const { signals } = await chatRequest<{ signals: Array<{ seq: number; signal_id: string; signal: PeerSignal }> }>(
+            'call-signals?callId=' + id + '&after=' + signalCursor, undefined, 'GET', currentUserId,
+          )
+          if (cancelled || ending.current) return
+          for (const item of signals) {
+            receiveSignal(item.signal, item.signal_id)
+            signalCursor = String(item.seq)
+          }
+        } catch {}
+        if (!cancelled && !ending.current) signalPoll = setTimeout(pullSignals, pc.connectionState === 'connected' ? 3000 : 400)
+      }
+      void pullSignals()
       const [stream] = await Promise.all([setupLocalMedia(), subscribed])
       if (cancelled || ending.current) { disposeMediaStream(stream); return }
       if (!stream?.getAudioTracks().length) throw new Error('Hãy cho phép truy cập micrô để thực hiện cuộc gọi.')
@@ -770,6 +802,7 @@ export default function ChatCallModal({
       cancelled = true
       clearInterval(heartbeat)
       clearTimeout(poll)
+      clearTimeout(signalPoll)
       clearTimeout(timeout)
       clearTimeout(closeTimer)
       if (!ending.current) {
@@ -1094,46 +1127,18 @@ export default function ChatCallModal({
 
   // Thu nhỏ thành thẻ nổi để tiếp tục nhắn tin
   const minimizedContent = isMinimized && (
-      <div
-        className={`fixed bottom-[calc(8.25rem+env(safe-area-inset-bottom,0px))] right-4 z-[9999] flex items-center gap-3 rounded-2xl border border-blue-500/40 bg-slate-900/95 px-4 py-3 text-white shadow-2xl backdrop-blur-xl md:bottom-20 ${SEN_CHAT_THEME.surface.safeAreaBottom}`}
-      >
-        <div
-          className={`flex h-10 w-10 items-center justify-center rounded-full ${SEN_CHAT_THEME.brand.avatarGradient} font-bold text-white ${
-            isSpeakingLocal ? SEN_CHAT_THEME.brand.speakingRing : ''
-          }`}
-        >
-          {partnerName.slice(0, 1).toUpperCase()}
-        </div>
-        <div className="min-w-0">
-          <p className="text-xs font-bold truncate max-w-[140px]">{partnerName}</p>
-          <p className="text-[11px] font-mono text-sky-400">
-            {callStatus === 'connected' ? formatDuration(callDuration) : statusMessage}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={toggleMic}
-          className={`p-2 rounded-xl transition ${isMicMuted ? 'bg-rose-500/20 text-rose-400' : 'bg-white/10 text-white'}`}
-          title={isMicMuted ? 'Bật micro' : 'Tắt micro'}
-        >
-          {isMicMuted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-        </button>
-        <button
-          type="button"
-          onClick={() => setIsMinimized(false)}
-          className={`px-2.5 py-1.5 rounded-xl text-xs font-bold ${SEN_CHAT_THEME.brand.primaryButton}`}
-        >
-          Mở lại
-        </button>
-        <button
-          type="button"
-          onClick={() => handleLeaveOrEndCall(false)}
-          className={`p-2 rounded-xl ${SEN_CHAT_THEME.semantic.dangerButton}`}
-          title="Rời cuộc gọi"
-        >
-          <PhoneOff className="h-4 w-4" />
-        </button>
-      </div>
+    <div className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom,0px))] right-3 z-[9999] flex items-center gap-0.5 rounded-full border border-sky-500/40 bg-slate-950 px-1.5 py-1 text-white shadow-xl">
+      <button type="button" aria-label={'Mở lại cuộc gọi với ' + partnerName} onClick={() => setIsMinimized(false)}
+        className="min-h-9 rounded-full px-2 text-xs font-bold text-sky-300">
+        {callStatus === 'connected' ? formatDuration(callDuration) : 'Cuộc gọi'}
+      </button>
+      <button type="button" aria-label={isMicMuted ? 'Bật micro' : 'Tắt micro'} onClick={toggleMic}
+        className="grid h-8 w-8 place-items-center rounded-full hover:bg-white/10">
+        {isMicMuted ? <MicOff size={14} /> : <Mic size={14} />}
+      </button>
+      <button type="button" aria-label="Rời cuộc gọi" onClick={() => handleLeaveOrEndCall(false)}
+        className="grid h-8 w-8 place-items-center rounded-full text-rose-400 hover:bg-white/10"><PhoneOff size={14} /></button>
+    </div>
   )
 
   const content = (
@@ -1190,7 +1195,7 @@ export default function ChatCallModal({
           {isGroup && (
             <>
               <button type="button" aria-label="Bảng trắng" aria-pressed={showWhiteboard} disabled={callStatus !== 'connected'}
-                onClick={() => openBoard(showWhiteboard ? null : 'private')}
+                onClick={() => openBoard(showWhiteboard ? null : 'shared')}
                 className="relative flex items-center gap-1 rounded-xl bg-white/10 p-2 text-xs font-semibold text-white hover:bg-white/20 aria-pressed:bg-sky-600 disabled:opacity-40">
                 <Presentation className="h-4 w-4" />
                 <span className="hidden sm:inline">Bảng trắng</span>

@@ -1,5 +1,8 @@
 'use client'
 
+import { useSenChatTyping } from '@/lib/useSenChatTyping'
+import { useSenChatSwipeReply } from '@/lib/useSenChatSwipeReply'
+
 import { bindSenChatAccount, getSenChatAccount, senChatAccountKey } from '@/lib/senChatAccount.mjs'
 
 import { senChatLoginReturnUrl, useSenChatConversationLink } from '@/lib/senChatConversationLink'
@@ -269,6 +272,22 @@ function MobileChatPageInner() {
   const [selectedAttachmentFile, setSelectedAttachmentFile] = useState<File | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
+  const lastMessageId = messages[messages.length - 1]?.id
+  const scrollMessagesToBottom = () => {
+    const list = messagesEndRef.current?.parentElement
+    if (list) list.scrollTop = list.scrollHeight
+  }
+  useEffect(scrollMessagesToBottom, [selectedConvId, lastMessageId])
+  const swipeReply = useSenChatSwipeReply()
+  const [historyLimit, setHistoryLimit] = useState(60)
+  useEffect(() => setHistoryLimit(60), [selectedConvId])
+  const showOlderMessages = () => {
+    const list = messagesEndRef.current?.parentElement
+    const before = list?.scrollHeight || 0
+    const top = list?.scrollTop || 0
+    setHistoryLimit((limit) => limit + 60)
+    requestAnimationFrame(() => { if (list) list.scrollTop = top + list.scrollHeight - before })
+  }
   const chatInputRef = useRef<HTMLTextAreaElement>(null)
   const deviceId = useMemo(() => getOrCreateDeviceId(), [])
 
@@ -618,7 +637,7 @@ function MobileChatPageInner() {
       const keyboardHeight = window.innerHeight - vv.height
       setViewportBottomOffset(Math.max(0, keyboardHeight))
       if (keyboardHeight > 0) {
-        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+        scrollMessagesToBottom()
       }
     }
 
@@ -836,7 +855,7 @@ function MobileChatPageInner() {
 
     // Cuộn xuống tin nhắn mới nhất
     setTimeout(() => {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+      scrollMessagesToBottom()
     }, 100)
   }, [])
 
@@ -856,6 +875,7 @@ function MobileChatPageInner() {
   }, [conversations, selectedConvId])
 
   // Nền phòng chat
+  const typingCount = useSenChatTyping(currentUser?.id, view === 'conversation' ? activeConversation : null, inputText)
   useSenChatConversationLink(
     isLocked ? undefined : currentUser?.id,
     conversations,
@@ -927,7 +947,7 @@ function MobileChatPageInner() {
 
       // Cuộn xuống
       setTimeout(() => {
-        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+        scrollMessagesToBottom()
       }, 50)
     },
     [inputText, selectedConvId, currentUser, activeConversation, isOnline, replyingToMessage]
@@ -1036,7 +1056,7 @@ function MobileChatPageInner() {
     setMessages((prev) => [...prev, likeMsg])
     setConversations(ensureSenAiStudioInConversations(getLocalConversations()))
     setTimeout(() => {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+      scrollMessagesToBottom()
     }, 50)
   }
 
@@ -1090,7 +1110,7 @@ function MobileChatPageInner() {
     setIsRecordingVoice(false)
 
     setTimeout(() => {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+      scrollMessagesToBottom()
     }, 50)
   }
 
@@ -1689,7 +1709,7 @@ function MobileChatPageInner() {
       {/* =======================================================================
           VIEW 2: KHUNG CHAT CHI TIẾT (CONVERSATION DETAIL)
           ======================================================================= */}
-      {view === 'conversation' && activeConversation && (
+      {(view === 'conversation' || view === 'room-info') && activeConversation && (
         activeConversation.id === SENAI_STUDIO_CONVERSATION_ID ? (
           <div className="flex-1 flex flex-col w-full h-full overflow-hidden bg-white dark:bg-slate-950">
             <div className="p-2.5 border-b border-black/10 dark:border-white/10 flex items-center gap-2 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md shrink-0">
@@ -1740,7 +1760,7 @@ function MobileChatPageInner() {
               </button>
 
               <div
-                onClick={() => setView('room-info')}
+                onClick={() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); setView('room-info') }}
                 className="flex items-center gap-2 min-w-0 cursor-pointer active:opacity-80"
               >
                 <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-sky-400 to-indigo-600 text-white font-black text-xs flex items-center justify-center shrink-0 shadow-xs">
@@ -1808,7 +1828,8 @@ function MobileChatPageInner() {
               </div>
             </div>
 
-            {messages.map((msg) => {
+            {messages.length > historyLimit && <button type="button" onClick={showOlderMessages} className="mx-auto block rounded-xl bg-sky-100 px-3 py-2 text-xs font-bold text-sky-800">Xem thêm tin trước</button>}
+            {messages.slice(-historyLimit).map((msg) => {
               const isMe = msg.senderId === currentUser?.id
 
               return (
@@ -1828,7 +1849,8 @@ function MobileChatPageInner() {
                   }}
                   onTouchStart={(e) => {
                     if (msg.type === 'system') return
-                    startLongPress(e, (tx, ty) =>
+                    swipeReply.start(e)
+                        startLongPress(e, (tx, ty) =>
                       setContextMenu({
                         isOpen: true,
                         mode: 'message',
@@ -1839,8 +1861,11 @@ function MobileChatPageInner() {
                     )
                   }}
                   onTouchMove={moveLongPress}
-                  onTouchEnd={cancelLongPress}
-                  onTouchCancel={cancelLongPress}
+                  onTouchEnd={(event) => {
+                        if (!longPressTriggeredRef.current) swipeReply.finish(event, () => setReplyingToMessage(msg))
+                        cancelLongPress()
+                      }}
+                  onTouchCancel={() => { swipeReply.cancel(); cancelLongPress() }}
                   onClick={() => {
                     if (longPressTriggeredRef.current) {
                       longPressTriggeredRef.current = false
@@ -1860,7 +1885,7 @@ function MobileChatPageInner() {
                   )}
 
                   <div
-                    className={`max-w-[85%] rounded-3xl p-3 text-xs shadow-xs leading-relaxed ${
+                    className={`max-w-[85%] min-w-0 [overflow-wrap:anywhere] rounded-3xl p-3 text-xs shadow-xs leading-relaxed ${
                       isMe
                         ? 'bg-gradient-to-r from-blue-600 to-sky-500 text-white rounded-br-xs shadow-blue-600/20'
                         : msg.isSenAi
@@ -2032,6 +2057,7 @@ function MobileChatPageInner() {
                 </div>
               )
             })}
+            {typingCount > 0 && <p role="status" className="text-xs text-slate-500">{typingCount === 1 ? 'Đang soạn tin…' : typingCount + ' người đang soạn tin…'}</p>}
             <div ref={messagesEndRef} />
           </div>
 
@@ -2210,7 +2236,7 @@ function MobileChatPageInner() {
           renderGroupManagement={activeConversation.isGroup ? (section) => (
             <ChatMlsGroupModal key={activeConversation.id + section} embedded section={section} isOpen
               onClose={() => setView('list')} conversationId={activeConversation.id}
-              groupTitle={activeConversation.partnerName} groupAvatar={activeConversation.avatarUrl}
+              groupTitle={activeConversation.partnerName} groupAvatar={activeConversation.avatarUrl || activeConversation.partnerAvatar} initialRole={activeConversation.role}
               currentUserId={currentUser?.id || ''} currentUserEmail={currentUser?.email || ''}
               onGroupUpdated={() => setConversations(ensureSenAiStudioInConversations(getLocalConversations()))}
               onGroupLeft={() => { setView('list'); setSelectedConvId(null); setConversations(ensureSenAiStudioInConversations(getLocalConversations())) }}
@@ -2220,6 +2246,7 @@ function MobileChatPageInner() {
           currentUserId={currentUser?.id || ''}
           currentNickname={activeConversation.partnerName}
           onSelectMessage={(msgId) => {
+            setHistoryLimit(messages.length)
             setView('conversation')
             setTimeout(() => {
               const el = document.getElementById(`msg-${msgId}`)
@@ -2474,7 +2501,7 @@ function MobileChatPageInner() {
               fileMetadata: { conversationId: selectedConvId, fileKeyBase64: attData.fileKeyBase64 },
             })
             setTimeout(() => {
-              messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+              scrollMessagesToBottom()
             }, 50)
           }}
         />
