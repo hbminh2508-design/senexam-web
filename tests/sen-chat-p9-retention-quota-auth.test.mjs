@@ -218,14 +218,11 @@ test('Sen Chat P9: Kiểm tra không lỗi biến undefined trong mobile chat v�
     !mobileChatContent.includes('currentConversation?.isGroup'),
     'Không được có biến undefined currentConversation trong mobile chat'
   )
-  assert.ok(
-    mobileChatContent.includes('fileInputRef'),
-    'Mobile Chat phải có fileInputRef để mở file picker'
-  )
-  assert.ok(
-    mobileChatContent.includes('selectedAttachmentFile'),
-    'Mobile Chat phải quản lý selectedAttachmentFile'
-  )
+  const actions = fs.readFileSync(path.join(process.cwd(), 'components/chat/ChatMobileAttachmentActions.tsx'), 'utf8')
+  assert.match(actions, /type="file" accept="image\/\*" multiple/)
+  assert.match(actions, /if \(files.length\) onFiles\(files\)/)
+  assert.match(mobileChatContent, /onFiles=\{enqueueAttachments\}/)
+  assert.doesNotMatch(mobileChatContent, /<ChatAttachmentModal/)
 
   const storageContent = fs.readFileSync(path.join(process.cwd(), 'lib/senChatStorage.ts'), 'utf8')
   assert.ok(

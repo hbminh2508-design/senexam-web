@@ -36,6 +36,7 @@ import ChatDisappearingMessages from './ChatDisappearingMessages'
 export interface ChatInfoDrawerProps {
   isOpen: boolean
   onClose: () => void
+  headerAction?: React.ReactNode
   conversation: any
   messages: any[]
   currentUserId: string
@@ -68,6 +69,7 @@ export interface ChatInfoDrawerProps {
 export default function ChatInfoDrawer({
   isOpen,
   onClose,
+  headerAction,
   conversation,
   messages,
   currentUserId,
@@ -217,14 +219,17 @@ export default function ChatInfoDrawer({
         <h3 className="font-extrabold text-sm text-slate-800 dark:text-slate-100 flex items-center gap-2">
           <span>Chi Tiết Cuộc Trò Chuyện</span>
         </h3>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Đóng ngăn thông tin"
-          className="flex h-8 w-8 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 transition active:scale-95"
-        >
-          <X className="h-4 w-4" />
-        </button>
+        <div className="flex shrink-0 items-center gap-1">
+          {headerAction}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Đóng ngăn thông tin"
+            className="flex h-8 w-8 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 transition active:scale-95"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
       </div>
 
       {/* 2. PROFILE HOẶC THÔNG TIN NHÓM */}

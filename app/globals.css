@@ -777,7 +777,7 @@ body:has([data-sen-mobile-nav]) [data-sen-floating-button] {
   position: relative;
   touch-action: pan-y pinch-zoom;
   transform: translateX(var(--swipe-reply-offset, 0px));
-  transition: transform 180ms ease-out;
+  transition: transform 180ms ease-out, opacity 180ms ease-out;
 }
 
 .sen-chat-swipe-icon {

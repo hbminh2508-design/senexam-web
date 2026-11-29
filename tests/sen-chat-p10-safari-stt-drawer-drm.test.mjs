@@ -11,15 +11,13 @@ import {
 // 1. KIỂM THỬ XÁC THỰC TOKEN KHI TẢI TỆP & GHI ÂM (FIX LỖI CHƯA ĐĂNG NHẬP SAFARI)
 // ==============================================================================
 test('Sen Chat P10: ChatAttachmentModal và ChatVoiceRecorder gửi đầy đủ Bearer token và token param', () => {
-  const attachmentModalPath = path.join(process.cwd(), 'components/chat/ChatAttachmentModal.tsx')
-  assert.ok(fs.existsSync(attachmentModalPath), 'ChatAttachmentModal.tsx phải tồn tại')
-  const attachmentModalCode = fs.readFileSync(attachmentModalPath, 'utf8')
+  const attachmentUploadCode = fs.readFileSync(path.join(process.cwd(), 'lib/senChatAttachmentUpload.ts'), 'utf8')
 
   // Kiểm tra lấy session và refresh token trước khi upload
-  assert.ok(attachmentModalCode.includes('supabase.auth.getSession()'), 'Modal đính kèm phải lấy session')
-  assert.ok(attachmentModalCode.includes('supabase.auth.refreshSession()'), 'Modal đính kèm phải refresh session nếu sắp hết hạn')
-  assert.ok(attachmentModalCode.includes("Authorization: `Bearer ${token}`"), 'Modal đính kèm phải truyền Authorization: Bearer token')
-  assert.ok(attachmentModalCode.includes('?token='), 'Modal đính kèm phải truyền token fallback qua query param')
+  assert.ok(attachmentUploadCode.includes('supabase.auth.getSession()'), 'Luồng tải tệp phải lấy session')
+  assert.ok(attachmentUploadCode.includes('supabase.auth.refreshSession()'), 'Luồng tải tệp phải refresh session nếu sắp hết hạn')
+  assert.ok(attachmentUploadCode.includes("Authorization: `Bearer ${token}`"), 'Luồng tải tệp phải truyền Authorization: Bearer token')
+  assert.ok(attachmentUploadCode.includes('?token='), 'Luồng tải tệp phải truyền token fallback qua query param')
 
   const voiceRecorderPath = path.join(process.cwd(), 'components/chat/ChatVoiceRecorder.tsx')
   assert.ok(fs.existsSync(voiceRecorderPath), 'ChatVoiceRecorder.tsx phải tồn tại')

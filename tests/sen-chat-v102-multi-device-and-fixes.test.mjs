@@ -233,9 +233,10 @@ test('Sen Chat v1.0.2: Route /api/chat/sync xử lý relay_stream và sync_messa
   )
 })
 
-test('Sen Chat v1.0.2: initDeviceRelay, broadcastRequestMessageSync và broadcastFileTransitReady được tích hợp vào cả Desktop và Mobile', () => {
+test('Sen Chat đồng bộ hội thoại và chuyển tệp mobile qua hộp thư mã hóa', () => {
   const deskChatCode = fs.readFileSync(path.join(process.cwd(), 'app/chat/page.tsx'), 'utf8')
   const mobChatCode = fs.readFileSync(path.join(process.cwd(), 'app/m/chat/page.tsx'), 'utf8')
+  const uploadQueue = fs.readFileSync(path.join(process.cwd(), 'lib/useSenChatAttachmentQueue.ts'), 'utf8')
 
   assert.ok(
     deskChatCode.includes('initDeviceRelay'),
@@ -262,8 +263,8 @@ test('Sen Chat v1.0.2: initDeviceRelay, broadcastRequestMessageSync và broadcas
     'Desktop chat phải gọi broadcastFileTransitReady khi gửi tệp'
   )
   assert.ok(
-    mobChatCode.includes('broadcastFileTransitReady('),
-    'Mobile chat phải gọi broadcastFileTransitReady khi gửi tệp'
+    mobChatCode.includes('useSenChatAttachmentQueue(') && uploadQueue.includes('deliverLocalMessage(message, conversation)'),
+    'Mobile chat phải chuyển tin nhắn đính kèm qua hộp thư mã hóa'
   )
 })
 

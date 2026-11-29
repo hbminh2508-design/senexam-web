@@ -57,19 +57,21 @@ test('Sen Chat P11: Upload endpoint hỗ trợ prepare_upload & complete_direct_
   const modalPath = path.join(process.cwd(), 'components/chat/ChatAttachmentModal.tsx')
   assert.ok(fs.existsSync(modalPath), 'ChatAttachmentModal.tsx phải tồn tại')
   const modalCode = fs.readFileSync(modalPath, 'utf8')
+  const uploadCode = fs.readFileSync(path.join(process.cwd(), 'lib/senChatAttachmentUpload.ts'), 'utf8')
+  assert.ok(modalCode.includes('await uploadChatAttachment('), 'Modal phải dùng luồng tải tệp chung')
 
   // Client phải phân luồng tải trực tiếp cho file lớn (> 4MB hoặc binary)
-  assert.ok(modalCode.includes('isDirectStorageUpload'), 'Modal phải có cờ phân luồng direct upload')
-  assert.ok(modalCode.includes('prepare_upload'), 'Modal phải gọi prepare_upload')
-  assert.ok(modalCode.includes('complete_direct_upload'), 'Modal phải gọi complete_direct_upload')
-  assert.ok(modalCode.includes('sen-chat-attachments'), 'Modal phải hỗ trợ bucket sen-chat-attachments')
+  assert.ok(uploadCode.includes('isDirectStorageUpload'), 'Luồng tải tệp phải phân luồng direct upload')
+  assert.ok(uploadCode.includes('prepare_upload'), 'Luồng tải tệp phải gọi prepare_upload')
+  assert.ok(uploadCode.includes('complete_direct_upload'), 'Luồng tải tệp phải gọi complete_direct_upload')
+  assert.ok(uploadCode.includes('sen-chat-attachments'), 'Luồng tải tệp phải hỗ trợ bucket sen-chat-attachments')
 
   // Safe response parsing: đọc text() và bọc try/catch, tuyệt đối không gọi response.json() trần
-  assert.ok(modalCode.includes('.text()'), 'Modal phải đọc response.text() trước khi parse')
-  assert.ok(modalCode.includes('JSON.parse('), 'Modal phải bọc JSON.parse an toàn')
+  assert.ok(uploadCode.includes('.text()'), 'Đọc response.text() trước khi parse')
+  assert.ok(uploadCode.includes('JSON.parse('), 'Bọc JSON.parse an toàn')
   assert.ok(
-    modalCode.includes('Dung lượng tệp vượt quá hạn mức tải lên của máy chủ hoặc gói cước hiện tại.'),
-    'Modal phải có thông báo lỗi 413 rõ ràng không văng uncaught JSON syntax error'
+    uploadCode.includes('Dung lượng tệp vượt quá hạn mức tải lên của máy chủ hoặc gói cước hiện tại.'),
+    'Thông báo lỗi 413 rõ ràng khi phản hồi không chứa JSON'
   )
 })
 

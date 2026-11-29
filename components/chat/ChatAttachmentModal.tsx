@@ -21,34 +21,14 @@ import {
   isExecutableFile,
   isRestrictedInlineFile,
 } from '@/lib/chatLimits'
-import {
-  DEFAULT_CHUNK_SIZE,
-  generateFileKey,
-  encryptFileToBlob,
-  encryptFileMetadata,
-  stripExifAndProcessImage,
-  bytesToBase64,
-} from '@/lib/senChatChunkCrypto'
-import { supabase } from '@/lib/supabaseClient'
+import { ChatAttachmentLimitError, uploadChatAttachment, type ChatAttachmentUpload } from '@/lib/senChatAttachmentUpload'
 
 interface ChatAttachmentModalProps {
   file: File | null
   conversationId: string
   userPlanTier: string | null
   onClose: () => void
-  onSuccess: (attachmentData: {
-    id: string
-    fileKeyBase64: string
-    driveFileId?: string
-    storageProvider: string
-    storagePath?: string
-    fileName: string
-    fileSize: number
-    mimeType: string
-    fileType: 'image' | 'video' | 'file'
-    thumbnail?: string | null
-    expiresAt?: string
-  }) => void
+  onSuccess: (attachmentData: ChatAttachmentUpload) => void
 }
 
 export default function ChatAttachmentModal({
@@ -72,11 +52,11 @@ export default function ChatAttachmentModal({
   const [showExecutableWarning, setShowExecutableWarning] = useState(false)
 
   const abortControllerRef = useRef<AbortController | null>(null)
+  useEffect(() => () => abortControllerRef.current?.abort(), [])
 
   // Phân loại tệp
   const isImage = file?.type.startsWith('image/') || false
   const isVideo = file?.type.startsWith('video/') || false
-  const fileType: 'image' | 'video' | 'file' = isImage ? 'image' : isVideo ? 'video' : 'file'
 
   const isExe = file ? isExecutableFile(file.name, file.type) : false
   const isRestricted = file ? isRestrictedInlineFile(file.name, file.type) : false
@@ -114,398 +94,38 @@ export default function ChatAttachmentModal({
 
   if (!file) return null
 
-  // Hủy tiến trình upload
   const handleCancel = () => {
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort()
-      abortControllerRef.current = null
-    }
+    abortControllerRef.current?.abort()
+    abortControllerRef.current = null
     setIsUploading(false)
-    setStatusText('Đã hủy bỏ tải lên')
+    setErrorMsg('Thao tác tải lên đã bị hủy bỏ')
   }
 
-  // Thực hiện mã hóa chunk E2EE và tải lên
   const handleStartUpload = async () => {
+    if (abortControllerRef.current) return
+    const controller = new AbortController()
+    abortControllerRef.current = controller
+    setIsUploading(true)
+    setErrorMsg(null)
     try {
-      // Pre-check trước khi bắt đầu stream mã hóa
-      const preValidation = validateChatFileSize(file.size, userPlanTier)
-      if (!preValidation.allowed) {
-        setLimitError({
-          message: preValidation.error || `Tệp của bạn (${formatBytes(file.size)}) vượt quá hạn mức ${formatBytes(preValidation.limitBytes)} của gói ${preValidation.currentTier === 'free' ? 'Miễn phí' : preValidation.currentTier}. Hãy nâng cấp lên Sen VIP để gửi tệp này.`,
-          suggestedTier: preValidation.suggestedTier,
-          upgradeUrl: preValidation.upgradeUrl,
-        })
-        return
-      }
-
-      setIsUploading(true)
-      setErrorMsg(null)
-      setProgress(5)
-      setStatusText('Đang xử lý tệp và loại bỏ metadata EXIF...')
-
-      const abortController = new AbortController()
-      abortControllerRef.current = abortController
-
-      let processedBlob: Blob = file
-
-      // Nếu là ảnh: Tự động loại bỏ metadata GPS/EXIF và nén tùy chọn
-      if (isImage) {
-        processedBlob = await stripExifAndProcessImage(file, {
-          compress: compressImage,
-          quality: 0.85,
-        })
-      }
-
-      setProgress(20)
-      setStatusText('Đang sinh khóa ngẫu nhiên AES-256-GCM cho tệp...')
-
-      // 1. Sinh khóa ngẫu nhiên 256-bit độc lập cho tệp
-      const fileKey = generateFileKey()
-      const fileKeyBase64 = bytesToBase64(fileKey)
-
-      setProgress(35)
-      setStatusText('Đang mã hóa dữ liệu theo từng chunk AES-256-GCM...')
-
-      // 2. Mã hóa stream theo từng chunk bằng AES-256-GCM không nạp toàn bộ file vào RAM
-      const encryptedFileBlob = await encryptFileToBlob(
-        processedBlob,
-        fileKey,
-        {
-          chunkSize: DEFAULT_CHUNK_SIZE,
-          signal: abortController.signal,
-          onProgress: (processed, total, percent) => {
-            const mappedProgress = 35 + Math.round((percent * 20) / 100)
-            setProgress(mappedProgress)
-            setStatusText(
-              `Đang mã hóa chunk AES-256-GCM (${formatBytes(processed)} / ${formatBytes(total)})...`
-            )
-          },
-        }
-      )
-
-      // 3. Mã hóa metadata (tên tệp, mime type, kích thước)
-      const encryptedMetadata = await encryptFileMetadata(
-        {
-          name: file.name,
-          mimeType: file.type || 'application/octet-stream',
-          size: file.size,
-          thumbnail: null,
-        },
-        fileKey
-      )
-
-      setProgress(60)
-      setStatusText(
-        isImage
-          ? 'Đang gửi blob mã hóa lên Google Drive bảo mật...'
-          : 'Đang gửi blob mã hóa lên Supabase Storage...'
-      )
-
-      // 4.1 Lấy phiên đăng nhập Supabase và làm mới nếu sắp hết hạn
-      let token: string | null = null
-      try {
-        let { data: authData } = await supabase.auth.getSession()
-        if (
-          !authData?.session ||
-          (authData.session.expires_at &&
-            authData.session.expires_at * 1000 - Date.now() < 60000)
-        ) {
-          try {
-            const { data: refData } = await supabase.auth.refreshSession()
-            if (refData?.session) authData = refData
-          } catch {}
-        }
-        token = authData?.session?.access_token || null
-      } catch {}
-
-      // Fallback cho Safari / ITP: Tìm token trong localStorage nếu getSession() trả về rỗng
-      if (!token && typeof window !== 'undefined') {
-        try {
-          for (let i = 0; i < localStorage.length; i++) {
-            const k = localStorage.key(i)
-            if (k && k.startsWith('sb-') && k.endsWith('-auth-token')) {
-              const val = localStorage.getItem(k)
-              if (val) {
-                const parsed = JSON.parse(val)
-                const candidate = Array.isArray(parsed) ? parsed[0] : (parsed?.access_token || parsed?.token)
-                if (typeof candidate === 'string' && candidate.length > 20) {
-                  token = candidate
-                  break
-                }
-              }
-            }
-          }
-        } catch {}
-      }
-
-      if (!token) {
-        throw new Error('Chưa đăng nhập. Vui lòng đăng nhập lại để tiếp tục.')
-      }
-
-      let finalAttachment: any = null
-
-      // Phân luồng:
-      // - Nếu là tệp lớn (> 4MB) hoặc không phải ảnh (video, ipa, zip, binary): Upload trực tiếp lên Supabase Storage
-      // - Nếu là ảnh <= 4MB: Tiếp tục gửi qua FormData để xử lý lưu trữ Google Drive API bảo mật
-      const isDirectStorageUpload = !isImage || file.size > 4 * 1024 * 1024
-
-      if (isDirectStorageUpload) {
-        setProgress(60)
-        setStatusText('Đang khởi tạo tải lên trực tiếp kho lưu trữ...')
-
-        // B1. Gọi API prepare_upload để xác thực hạn mức & lấy storagePath / signed URL
-        const prepRes = await fetch(`/api/chat/attachments/upload?token=${encodeURIComponent(token)}`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            action: 'prepare_upload',
-            conversationId,
-            fileSizeBytes: file.size,
-            fileName: file.name,
-            fileType,
-          }),
-          signal: abortController.signal,
-        })
-
-        const prepRawText = await prepRes.text()
-        let prepData: any = null
-        try {
-          prepData = JSON.parse(prepRawText)
-        } catch {
-          if (prepRes.status === 413) {
-            throw new Error('Dung lượng tệp vượt quá hạn mức tải lên của máy chủ hoặc gói cước hiện tại.')
-          }
-          throw new Error(`Lỗi khởi tạo tải lên (${prepRes.status})`)
-        }
-
-        if (!prepRes.ok) {
-          if (prepRes.status === 413 && prepData?.suggestedTier) {
-            setLimitError({
-              message: prepData.error || 'Dung lượng tệp vượt quá hạn mức gói của bạn',
-              suggestedTier: prepData.suggestedTier,
-              upgradeUrl: prepData.upgradeUrl,
-            })
-            setIsUploading(false)
-            return
-          }
-          throw new Error(prepData?.error || `Lỗi chuẩn bị tải lên (${prepRes.status})`)
-        }
-
-        const storagePath = prepData.storagePath
-        const signedUploadUrl = prepData.signedUploadUrl
-        const signedToken = prepData.token
-
-        // B2. Tải blob mã hóa trực tiếp lên Supabase Storage bucket sen-chat-attachments
-        setProgress(72)
-        setStatusText(`Đang truyền blob mã hóa lên Supabase Storage (${formatBytes(file.size)})...`)
-
-        const targetBucket = prepData.storageBucket || 'sen-chat-attachments'
-
-        let directUploadSuccess = false
-        if (signedUploadUrl) {
-          try {
-            const putRes = await fetch(signedUploadUrl, {
-              method: 'PUT',
-              headers: {
-                'Content-Type': 'application/octet-stream',
-              },
-              body: encryptedFileBlob,
-              signal: abortController.signal,
-            })
-            if (putRes.ok) {
-              directUploadSuccess = true
-            }
-          } catch (putErr: any) {
-            console.warn('[SEN_CHAT_UPLOAD] Lỗi tải qua signed upload URL, thử fallback:', putErr)
-          }
-        }
-
-        if (!directUploadSuccess && signedToken) {
-          try {
-            const { error: signedErr } = await supabase.storage
-              .from(targetBucket)
-              .uploadToSignedUrl(storagePath, signedToken, encryptedFileBlob)
-            if (!signedErr) {
-              directUploadSuccess = true
-            }
-          } catch {}
-        }
-
-        if (!directUploadSuccess) {
-          // Upload trực tiếp lên Supabase Storage bucket sen-chat-attachments
-          let uploadErr: any = null
-          const res = await supabase.storage
-            .from('sen-chat-attachments')
-            .upload(storagePath, encryptedFileBlob, {
-              contentType: 'application/octet-stream',
-              upsert: true,
-            })
-          if (res.error) {
-            uploadErr = res.error
-            // Fallback sang bucket chat_attachments nếu cần
-            const fallbackRes = await supabase.storage
-              .from('chat_attachments')
-              .upload(storagePath, encryptedFileBlob, {
-                contentType: 'application/octet-stream',
-                upsert: true,
-              })
-            if (!fallbackRes.error) {
-              uploadErr = null
-              directUploadSuccess = true
-            }
-          } else {
-            directUploadSuccess = true
-          }
-
-          if (uploadErr) {
-            throw new Error(`Lỗi tải trực tiếp lên kho lưu trữ: ${uploadErr.message}`)
-          }
-        }
-
-        // B3. Xác nhận hoàn tất và lưu siêu dữ liệu vào bảng chat_attachments
-        setProgress(90)
-        setStatusText('Đang xác nhận siêu dữ liệu tệp đính kèm...')
-
-        const compRes = await fetch(`/api/chat/attachments/upload?token=${encodeURIComponent(token)}`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            action: 'complete_direct_upload',
-            conversationId,
-            storagePath,
-            fileSizeBytes: file.size,
-            fileType,
-            encryptedFileName: encryptedMetadata.ciphertext,
-            encryptedMimeType: encryptedMetadata.iv,
-            encryptedThumbnail: null,
-            encryptedFileHash: `sha256-${Date.now()}`,
-            messageId: null,
-          }),
-          signal: abortController.signal,
-        })
-
-        const compRawText = await compRes.text()
-        let compData: any = null
-        try {
-          compData = JSON.parse(compRawText)
-        } catch {
-          if (compRes.status === 413) {
-            throw new Error('Dung lượng tệp vượt quá hạn mức tải lên của máy chủ hoặc gói cước hiện tại.')
-          }
-          throw new Error(`Lỗi xác nhận tệp (${compRes.status})`)
-        }
-
-        if (!compRes.ok) {
-          throw new Error(compData?.error || 'Lỗi lưu thông tin tệp đính kèm')
-        }
-
-        finalAttachment = compData.attachment
-      } else {
-        // 4. Chuẩn bị FormData gửi lên API (ảnh <= 4MB qua Google Drive)
-        const formData = new FormData()
-        formData.append('file', encryptedFileBlob, 'encrypted_blob.bin')
-        formData.append('conversationId', conversationId)
-        formData.append('fileType', fileType)
-        formData.append('fileSizeBytes', String(file.size))
-        formData.append('encryptedFileName', encryptedMetadata.ciphertext)
-        formData.append('encryptedMimeType', encryptedMetadata.iv)
-        formData.append('encryptedFileHash', `sha256-${Date.now()}`)
-        formData.append('authToken', token)
-
-        // 5. Gửi lên server với cơ chế thử lại (Retry) và đầy đủ Authorization header + token param
-        let response: Response | null = null
-        let uploadAttempts = 0
-        const maxUploadAttempts = 3
-        const uploadUrl = `/api/chat/attachments/upload?token=${encodeURIComponent(token)}`
-
-        while (uploadAttempts < maxUploadAttempts) {
-          uploadAttempts++
-          try {
-            response = await fetch(uploadUrl, {
-              method: 'POST',
-              headers: {
-                Authorization: `Bearer ${token}`,
-              },
-              body: formData,
-              signal: abortController.signal,
-            })
-            if (response.ok) break
-            if (response.status === 413 || response.status === 403 || response.status === 401) {
-              break
-            }
-          } catch (fetchErr: any) {
-            if (abortController.signal.aborted) throw fetchErr
-            if (uploadAttempts >= maxUploadAttempts) throw fetchErr
-            setStatusText(`Kết nối gián đoạn, đang thử lại lần ${uploadAttempts + 1}/${maxUploadAttempts}...`)
-            await new Promise((r) => setTimeout(r, 1500))
-          }
-        }
-
-        if (!response) {
-          throw new Error('Không thể kết nối đến máy chủ sau 3 lần thử')
-        }
-
-        const rawResText = await response.text()
-        let resData: any = null
-        try {
-          resData = JSON.parse(rawResText)
-        } catch {
-          if (response.status === 413) {
-            throw new Error('Dung lượng tệp vượt quá hạn mức tải lên của máy chủ hoặc gói cước hiện tại.')
-          }
-          if (response.status === 502 || response.status === 504) {
-            throw new Error('Máy chủ lưu trữ phản hồi chậm hoặc tạm thời gián đoạn. Vui lòng thử lại.')
-          }
-          throw new Error(`Máy chủ phản hồi mã ${response.status}. Vui lòng thử lại.`)
-        }
-
-        if (!response.ok) {
-          if (response.status === 413 && resData?.suggestedTier) {
-            setLimitError({
-              message: resData.error || 'Dung lượng tệp vượt quá hạn mức gói của bạn',
-              suggestedTier: resData.suggestedTier,
-              upgradeUrl: resData.upgradeUrl,
-            })
-            setIsUploading(false)
-            return
-          }
-          throw new Error(resData?.error || `Lỗi tải lên (${response.status})`)
-        }
-
-        finalAttachment = resData.attachment
-      }
-
-      setProgress(100)
-      setStatusText('Tải lên và mã hóa thành công!')
-
-      // Báo thành công ra ngoài để chèn vào tin nhắn E2EE
-      onSuccess({
-        id: finalAttachment.id,
-        fileKeyBase64,
-        driveFileId: finalAttachment.driveFileId,
-        storageProvider: finalAttachment.storageProvider,
-        storagePath: finalAttachment.storagePath,
-        fileName: file.name,
-        fileSize: file.size,
-        mimeType: file.type || 'application/octet-stream',
-        fileType,
-        expiresAt: finalAttachment.expiresAt,
+      const attachment = await uploadChatAttachment({
+        file, conversationId, userPlanTier, compressImage, signal: controller.signal,
+        onProgress: (percent, status) => { setProgress(percent); setStatusText(status) },
       })
-
+      onSuccess(attachment)
       onClose()
-    } catch (err: any) {
-      if (err.name === 'AbortError' || err.message?.includes('hủy')) {
-        setErrorMsg('Thao tác tải lên đã bị hủy bỏ')
+    } catch (error) {
+      if (controller.signal.aborted) return
+      if (error instanceof ChatAttachmentLimitError) {
+        setLimitError({ message: error.message, suggestedTier: error.suggestedTier, upgradeUrl: error.upgradeUrl })
       } else {
-        setErrorMsg(err?.message || 'Có lỗi xảy ra trong quá trình tải lên')
+        setErrorMsg(error instanceof Error ? error.message : 'Có lỗi xảy ra trong quá trình tải lên')
       }
-      setIsUploading(false)
+    } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null
+        setIsUploading(false)
+      }
     }
   }
 

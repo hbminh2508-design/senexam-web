@@ -15,8 +15,6 @@ import {
   Users,
   Search,
   Send,
-  Paperclip,
-  Mic,
   Smile,
   ThumbsUp,
   MoreVertical,
@@ -31,7 +29,6 @@ import {
   Check,
   Clock,
   ChevronLeft,
-  Info,
   Lock,
   Sparkles,
   UserCheck,
@@ -71,7 +68,9 @@ import ChatReactionChips from '@/components/chat/ChatReactionChips'
 import ChatFriendModal from '@/components/chat/ChatFriendModal'
 import ChatMobileFriends, { type ChatFriendProfile } from '@/components/chat/ChatMobileFriends'
 import ChatMlsGroupModal from '@/components/chat/ChatMlsGroupModal'
-import ChatAttachmentModal from '@/components/chat/ChatAttachmentModal'
+import ChatMobileAttachmentActions from '@/components/chat/ChatMobileAttachmentActions'
+import ChatMobileAttachmentStatus from '@/components/chat/ChatMobileAttachmentStatus'
+import { useSenChatAttachmentQueue } from '@/lib/useSenChatAttachmentQueue'
 import ChatAttachmentBubble from '@/components/chat/ChatAttachmentBubble'
 import { ConversationMuteButton } from '@/components/chat/ChatNotificationControls'
 import { changeChatReaction, chatConversationKey, deliverLocalMessage, getChatConversation, sendInboxMessage, startChatCall } from '@/lib/senChatInbox'
@@ -130,7 +129,6 @@ import ChatSenAiStudioView from '@/components/chat/ChatSenAiStudioView'
 import {
   initDeviceRelay,
   broadcastRequestMessageSync,
-  broadcastFileTransitReady,
   broadcastConversationRemoved,
   triggerFullDeviceSync,
 } from '@/lib/senChatDeviceRelay'
@@ -263,7 +261,7 @@ function MobileChatPageInner() {
   const [showSecurityModal, setShowSecurityModal] = useState(false)
   const [showFriendModal, setShowFriendModal] = useState(false)
   const [showMlsGroupModal, setShowMlsGroupModal] = useState(false)
-  const [showAttachmentModal, setShowAttachmentModal] = useState(false)
+  const [showAttachmentActions, setShowAttachmentActions] = useState(false)
   const [showSenAiConfirmModal, setShowSenAiConfirmModal] = useState(false)
   const [pendingSenAiQuery, setPendingSenAiQuery] = useState<string>('')
   const [disappearingTtl, setDisappearingTtl] = useState(0)
@@ -272,15 +270,28 @@ function MobileChatPageInner() {
   const [safetyNumber, setSafetyNumber] = useState('')
   const [isRecordingVoice, setIsRecordingVoice] = useState(false)
 
-  const [selectedAttachmentFile, setSelectedAttachmentFile] = useState<File | null>(null)
-  const fileInputRef = useRef<HTMLInputElement>(null)
+  const attachments = useSenChatAttachmentQueue(currentUser?.id, userPlanTier, isOnline)
+  const pendingAttachments = attachments.jobs.filter((job) => job.conversationId === selectedConvId)
+  const newestAttachmentId = pendingAttachments[pendingAttachments.length - 1]?.id
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const lastMessageId = messages[messages.length - 1]?.id
   const scrollMessagesToBottom = () => {
     const list = messagesEndRef.current?.parentElement
     if (list) list.scrollTop = list.scrollHeight
   }
-  useEffect(scrollMessagesToBottom, [selectedConvId, lastMessageId, viewportBottomOffset])
+  useEffect(scrollMessagesToBottom, [selectedConvId, lastMessageId, newestAttachmentId])
+  useEffect(() => {
+    const list = messagesEndRef.current?.parentElement
+    const target = replyingToMessage && document.getElementById(`msg-${replyingToMessage.id}`)
+    if (list && target && list.contains(target)) {
+      const viewport = list.getBoundingClientRect()
+      const message = target.getBoundingClientRect()
+      if (message.top < viewport.top) list.scrollTop += message.top - viewport.top - 8
+      else if (message.bottom > viewport.bottom) {
+        list.scrollTop += Math.min(message.bottom - viewport.bottom + 8, message.top - viewport.top)
+      }
+    } else if (viewportBottomOffset) scrollMessagesToBottom()
+  }, [replyingToMessage, viewportBottomOffset])
   const swipeReply = useSenChatSwipeReply()
   const [historyLimit, setHistoryLimit] = useState(60)
   useEffect(() => setHistoryLimit(60), [selectedConvId])
@@ -488,8 +499,8 @@ function MobileChatPageInner() {
         showSecurityModal ||
         showFriendModal ||
         showMlsGroupModal ||
-        showAttachmentModal ||
-        Boolean(selectedAttachmentFile) ||
+        showAttachmentActions ||
+        isRecordingVoice ||
         showSenAiConfirmModal ||
         showDisappearingSettings ||
         showSafetyModal ||
@@ -502,7 +513,8 @@ function MobileChatPageInner() {
     showSecurityModal,
     showFriendModal,
     showMlsGroupModal,
-    showAttachmentModal,
+    showAttachmentActions,
+    isRecordingVoice,
     showSenAiConfirmModal,
     showDisappearingSettings,
     showSafetyModal,
@@ -542,7 +554,14 @@ function MobileChatPageInner() {
   // Lắng nghe sự kiện Back Button từ CapacitorManager
   useEffect(() => {
     const handleBackPressed = () => {
-      // 0. Đóng bảng emoji hoặc gợi ý trợ lý trước nếu đang mở
+      if (showAttachmentActions) {
+        setShowAttachmentActions(false)
+        return
+      }
+      if (isRecordingVoice) {
+        setIsRecordingVoice(false)
+        return
+      }
       if (showEmojiPicker) {
         setShowEmojiPicker(false)
         return
@@ -575,14 +594,6 @@ function MobileChatPageInner() {
       }
       if (showMlsGroupModal) {
         setShowMlsGroupModal(false)
-        return
-      }
-      if (selectedAttachmentFile) {
-        setSelectedAttachmentFile(null)
-        return
-      }
-      if (showAttachmentModal) {
-        setShowAttachmentModal(false)
         return
       }
       if (showSenAiConfirmModal) {
@@ -623,7 +634,8 @@ function MobileChatPageInner() {
     showSecurityModal,
     showFriendModal,
     showMlsGroupModal,
-    showAttachmentModal,
+    showAttachmentActions,
+    isRecordingVoice,
     showSenAiConfirmModal,
     showDisappearingSettings,
     showSafetyModal,
@@ -839,6 +851,9 @@ function MobileChatPageInner() {
 
   // Chọn cuộc hội thoại
   const handleSelectConversation = useCallback((convId: string) => {
+    setShowAttachmentActions(false)
+    setShowEmojiPicker(false)
+    setIsRecordingVoice(false)
     setSelectedConvId(convId)
     broadcastRequestMessageSync(convId)
     const msgs = getLocalMessages(convId)
@@ -876,6 +891,31 @@ function MobileChatPageInner() {
   const activeConversation = useMemo(() => {
     return conversations.find((c) => c.id === selectedConvId) || null
   }, [conversations, selectedConvId])
+
+  const enqueueAttachments = (files: File[]) => {
+    if (!currentUser || !activeConversation || (!activeConversation.isGroup && isUserBlocked(activeConversation.partnerId))) return
+    const replyTo = replyingToMessage ? {
+      id: replyingToMessage.id,
+      senderName: replyingToMessage.senderName || 'Người dùng',
+      content: replyingToMessage.content || '[Tệp đính kèm]',
+    } : undefined
+    if (attachments.enqueue(files, activeConversation.id, currentUser, replyTo)) {
+      setReplyingToMessage(null)
+      setShowAttachmentActions(false)
+    }
+  }
+
+  const closeComposerPanels = () => {
+    chatInputRef.current?.blur()
+    setShowAttachmentActions(false)
+  }
+
+  const beginReply = (message: SenChatMessage) => {
+    setShowAttachmentActions(false)
+    setShowEmojiPicker(false)
+    setReplyingToMessage(message)
+    chatInputRef.current?.focus({ preventScroll: true })
+  }
 
   // Nền phòng chat
   const typingCount = useSenChatTyping(currentUser?.id, view === 'conversation' ? activeConversation : null, inputText)
@@ -941,6 +981,7 @@ function MobileChatPageInner() {
       clearConversationDraft(selectedConvId)
       setReplyingToMessage(null)
       setShowEmojiPicker(false)
+      setShowAttachmentActions(false)
       setShowAiSuggestions(false)
 
       // Cập nhật danh sách hội thoại
@@ -1723,13 +1764,14 @@ function MobileChatPageInner() {
           style={{ background: activeWallpaper.bgStyle }}
         >
           {/* Header Bar Khung Chat */}
-          <header onClickCapture={() => chatInputRef.current?.blur()}
-            className="p-2.5 border-b border-black/10 dark:border-white/10 flex items-center justify-between gap-2 shrink-0 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md">
-            <div className="flex items-center gap-1.5 min-w-0">
+          <header onClickCapture={closeComposerPanels}
+            className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white/95 px-2 py-1.5 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => {
                   setSelectedConvId(null)
+                  setIsRecordingVoice(false)
                   setView('list')
                 }}
                 className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-2xl text-slate-600 dark:text-slate-300 active:scale-95 transition"
@@ -1738,31 +1780,26 @@ function MobileChatPageInner() {
                 <ChevronLeft className="h-6 w-6" />
               </button>
 
-              <div
-                onClick={() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); setView('room-info') }}
-                className="flex items-center gap-2 min-w-0 cursor-pointer active:opacity-80"
-              >
+              <button type="button" onClick={() => setView('room-info')}
+                aria-label={`Thông tin phòng: ${activeConversation.partnerName}`}
+                className="flex min-h-11 min-w-0 items-center gap-2 rounded-xl text-left active:opacity-80">
                 <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-sky-400 to-indigo-600 text-white font-black text-xs flex items-center justify-center shrink-0 shadow-xs">
                   <ChatGroupAvatar conversation={activeConversation} name={activeConversation.partnerName} />
                 </div>
                 <div className="min-w-0">
-                  <h3 className="text-xs font-black truncate max-w-[160px]">
+                  <span className="block truncate text-sm font-bold">
                     {activeConversation.partnerName}
-                  </h3>
-                  <div className="flex items-center gap-1 text-[10px] text-blue-600 dark:text-sky-400 font-bold">
-                    <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse" />
-                    <span>Mã hóa đầu cuối</span>
-                  </div>
+                  </span>
+                  <span className="block truncate text-[10px] font-medium text-slate-500 dark:text-slate-400">Mã hóa đầu cuối</span>
                 </div>
-              </div>
+              </button>
             </div>
 
             <div className="flex items-center gap-0.5 shrink-0">
-              <ConversationMuteButton key={activeConversation.id} conversation={chatConversationKey(activeConversation)} />
               <button
                 type="button"
                 onClick={() => startChatCall(activeConversation, 'voice')}
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-2xl text-slate-600 dark:text-slate-300 hover:text-blue-600 active:scale-95 transition"
+                className="grid size-11 place-items-center rounded-xl text-sky-700 transition active:scale-95 active:bg-sky-100 dark:text-sky-300 dark:active:bg-sky-950"
                 aria-label="Gọi thoại mã hóa"
               >
                 <Phone className="h-5 w-5" />
@@ -1770,18 +1807,10 @@ function MobileChatPageInner() {
               <button
                 type="button"
                 onClick={() => startChatCall(activeConversation, 'video')}
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-2xl text-slate-600 dark:text-slate-300 hover:text-blue-600 active:scale-95 transition"
+                className="grid size-11 place-items-center rounded-xl text-sky-700 transition active:scale-95 active:bg-sky-100 dark:text-sky-300 dark:active:bg-sky-950"
                 aria-label="Gọi video mã hóa"
               >
                 <Video className="h-5 w-5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setView('room-info')}
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-2xl text-slate-600 dark:text-slate-300 active:scale-95 transition"
-                aria-label="Thông tin phòng"
-              >
-                <Info className="h-5 w-5" />
               </button>
             </div>
           </header>
@@ -1796,7 +1825,7 @@ function MobileChatPageInner() {
 
           {/* Danh Sách Tin Nhắn */}
           <div
-            onClickCapture={() => chatInputRef.current?.blur()}
+            onClickCapture={closeComposerPanels}
             className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain p-3 space-y-3"
             style={{ WebkitOverflowScrolling: 'touch' }}
           >
@@ -1843,7 +1872,7 @@ function MobileChatPageInner() {
                   onTouchMove={(event) => { moveLongPress(event); swipeReply.move(event) }}
                   onTouchEnd={(event) => {
                     if (longPressTriggeredRef.current) swipeReply.cancel()
-                    else swipeReply.finish(event, () => setReplyingToMessage(msg))
+                    else swipeReply.finish(event, () => beginReply(msg))
                     cancelLongPress()
                   }}
                   onTouchCancel={() => { swipeReply.cancel(); cancelLongPress() }}
@@ -1857,7 +1886,7 @@ function MobileChatPageInner() {
                     }
                   }}
                   style={{ WebkitTouchCallout: 'none' }}
-                  className={`flex flex-col ${isMe ? 'items-end' : 'items-start'} space-y-1 rounded-2xl select-none ${msg.type !== 'system' ? 'sen-chat-swipe-row group' : ''}`}
+                  className={`flex flex-col ${isMe ? 'items-end' : 'items-start'} space-y-1 rounded-2xl select-none ${msg.type !== 'system' ? 'sen-chat-swipe-row group' : ''} ${replyingToMessage && replyingToMessage.id !== msg.id ? 'opacity-55 focus-within:opacity-100' : ''}`}
                 >
                   {msg.type !== 'system' && <Reply aria-hidden="true" className="sen-chat-swipe-icon pointer-events-none absolute top-1/2 -left-9 size-7 -translate-y-1/2 rounded-full bg-sky-100 p-1.5 text-sky-700 group-data-[swipe-ready]:bg-sky-600 group-data-[swipe-ready]:text-white dark:bg-slate-700 dark:text-sky-200" />}
                   {!isMe && (
@@ -1867,7 +1896,7 @@ function MobileChatPageInner() {
                   )}
 
                   <div
-                    className={`max-w-[85%] min-w-0 [overflow-wrap:anywhere] rounded-2xl px-3 py-2.5 text-sm shadow-xs leading-relaxed ${
+                    className={`max-w-[85%] min-w-0 [overflow-wrap:anywhere] rounded-2xl px-3 py-2.5 text-sm shadow-xs leading-relaxed ${replyingToMessage?.id === msg.id ? 'ring-2 ring-sky-500/50' : ''} ${
                       isMe
                         ? 'bg-gradient-to-r from-blue-600 to-sky-500 text-white rounded-br-xs shadow-blue-600/20'
                         : msg.isSenAi
@@ -1974,7 +2003,7 @@ function MobileChatPageInner() {
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation()
-                        setReplyingToMessage(msg)
+                        beginReply(msg)
                         setActiveTouchMessageId(null)
                       }}
                       title="Trả lời"
@@ -2039,6 +2068,10 @@ function MobileChatPageInner() {
                 </div>
               )
             })}
+            {pendingAttachments.map((job) => (
+              <ChatMobileAttachmentStatus key={job.id} job={job} online={isOnline}
+                onCancel={() => attachments.cancel(job.id)} onRetry={() => attachments.retry(job.id)} />
+            ))}
             {typingCount > 0 && <p role="status" className="text-xs text-slate-500">{typingCount === 1 ? 'Đang soạn tin…' : typingCount + ' người đang soạn tin…'}</p>}
             <div ref={messagesEndRef} />
           </div>
@@ -2078,18 +2111,19 @@ function MobileChatPageInner() {
 
           {/* Khung hiển thị tin nhắn đang trả lời */}
           {replyingToMessage && (
-            <div className="px-3 py-1.5 bg-slate-100/90 dark:bg-slate-800/90 border-t border-black/5 dark:border-white/5 flex items-center justify-between gap-2 text-[11px]">
+            <div className="flex items-center justify-between gap-2 border-t border-sky-100 bg-sky-50 px-3 py-1.5 text-[11px] motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 dark:border-sky-900/50 dark:bg-sky-950/30">
               <div className="min-w-0 flex-1">
                 <span className="font-bold text-sky-600 dark:text-sky-400">
                   Đang trả lời {replyingToMessage.senderName}:{' '}
                 </span>
-                <span className="text-slate-600 dark:text-slate-300 truncate">
+                <span className="block truncate text-slate-600 dark:text-slate-300">
                   {replyingToMessage.content || '[Đính kèm]'}
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => setReplyingToMessage(null)}
+                aria-label="Hủy trả lời"
                 className="p-1 rounded-lg text-slate-400 hover:text-slate-600"
               >
                 <X className="h-3.5 w-3.5" />
@@ -2110,44 +2144,19 @@ function MobileChatPageInner() {
           ) : (
             /* Khung Nhập Liệu Đáy (Bottom Chat Input Bar) */
             <div
-              className="flex shrink-0 items-end gap-0.5 border-t border-black/10 bg-white/95 p-2 backdrop-blur-md dark:border-white/10 dark:bg-slate-900/95 sm:gap-1.5"
+              onKeyDown={(event) => { if (event.key === 'Escape') setShowAttachmentActions(false) }}
+              className="relative z-20 flex shrink-0 items-end gap-1 border-t border-slate-200 bg-white p-2 dark:border-slate-800 dark:bg-slate-900"
             >
-              {/* Input file ẩn cho Mobile */}
-              <input
-                ref={fileInputRef}
-                type="file"
-                className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0]
-                  if (f) setSelectedAttachmentFile(f)
-                  e.target.value = ''
-                }}
-              />
-
-              {/* Nút gửi đính kèm */}
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-2xl text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 active:scale-95 transition"
-                aria-label="Đính kèm tệp"
-              >
-                <Paperclip className="h-5 w-5" />
-              </button>
-
-              {/* Nút ghi âm tin nhắn thoại */}
-              <button
-                type="button"
-                onClick={() => setIsRecordingVoice(true)}
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-2xl text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-sky-400 active:scale-95 transition"
-                aria-label="Ghi âm tin nhắn thoại"
-              >
-                <Mic className="h-5 w-5" />
-              </button>
+              <ChatMobileAttachmentActions key={activeConversation.id} open={showAttachmentActions}
+                onToggle={() => { setShowEmojiPicker(false); setShowAttachmentActions((open) => !open) }}
+                onClose={() => setShowAttachmentActions(false)}
+                onRecord={() => { chatInputRef.current?.blur(); setIsRecordingVoice(true) }}
+                onFiles={enqueueAttachments} />
 
               {/* Nút biểu cảm nhanh */}
               <button
                 type="button"
-                onClick={() => setShowEmojiPicker(!showEmojiPicker)}
+                onClick={() => { setShowAttachmentActions(false); setShowEmojiPicker(!showEmojiPicker) }}
                 className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-2xl text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 active:scale-95 transition"
                 aria-label="Biểu cảm"
               >
@@ -2164,10 +2173,10 @@ function MobileChatPageInner() {
                   value={inputText}
                   onChange={handleInputChange}
                   onPaste={(event) => {
-                    const [image] = getClipboardImages(event.clipboardData)
-                    if (!image) return
+                    const images = getClipboardImages(event.clipboardData)
+                    if (!images.length) return
                     event.preventDefault()
-                    setSelectedAttachmentFile(image)
+                    enqueueAttachments(images)
                   }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
@@ -2220,6 +2229,7 @@ function MobileChatPageInner() {
         <ChatInfoDrawer
           isOpen={true}
           onClose={() => setView('conversation')}
+          headerAction={<ConversationMuteButton key={activeConversation.id} conversation={chatConversationKey(activeConversation)} />}
           conversation={activeConversation}
           renderGroupManagement={activeConversation.isGroup ? (section) => (
             <ChatMlsGroupModal key={activeConversation.id + section} embedded section={section} isOpen
@@ -2440,61 +2450,6 @@ function MobileChatPageInner() {
         />
       )}
 
-      {/* MODAL: ĐÍNH KÈM TỆP QUA OPENSFEDOWNLOAD */}
-      {selectedAttachmentFile && (
-        <ChatAttachmentModal
-          file={selectedAttachmentFile}
-          conversationId={selectedConvId || ''}
-          userPlanTier={userPlanTier}
-          onClose={() => setSelectedAttachmentFile(null)}
-          onSuccess={(attData) => {
-            setSelectedAttachmentFile(null)
-            if (!selectedConvId || !currentUser) return
-
-            const timestamp = Date.now()
-            const idempotencyKey = generateIdempotencyKey(currentUser.id, selectedConvId, timestamp, 'att')
-
-            const msg: SenChatMessage = {
-              id: idempotencyKey,
-              conversationId: selectedConvId,
-              senderId: currentUser.id,
-              senderName: currentUser.name,
-              receiverId: activeConversation?.partnerId || '',
-              content: attData.fileName || '[Tệp đính kèm]',
-              type: attData.fileType === 'image' ? 'image' : 'file',
-              attachmentId: attData.id,
-              driveFileId: attData.driveFileId,
-              storageProvider: attData.storageProvider,
-              storagePath: attData.storagePath,
-              fileKeyBase64: attData.fileKeyBase64,
-              attachmentName: attData.fileName,
-              attachmentSize: attData.fileSize,
-              mimeType: attData.mimeType,
-              expiresAt: attData.expiresAt,
-              isPinnedPermanent: false,
-              createdAt: new Date(timestamp).toISOString(),
-              status: 'sent',
-            }
-
-            saveLocalMessage(selectedConvId, msg)
-            setMessages((prev) => [...prev, msg])
-            setConversations(ensureSenAiStudioInConversations(getLocalConversations()))
-
-            broadcastFileTransitReady({
-              attachmentId: attData.id,
-              fileId: attData.driveFileId,
-              fileName: attData.fileName,
-              fileSize: attData.fileSize,
-              mimeType: attData.mimeType,
-              fileMetadata: { conversationId: selectedConvId, fileKeyBase64: attData.fileKeyBase64 },
-            })
-            setTimeout(() => {
-              scrollMessagesToBottom()
-            }, 50)
-          }}
-        />
-      )}
-
       {/* MODAL: XÁC NHẬN BẢO MẬT KHI HỎI SENAI (@Sen) */}
       {showSenAiConfirmModal && (
         <ChatSenAiConfirmModal
@@ -2573,7 +2528,7 @@ function MobileChatPageInner() {
             : null
         }
         onReply={() => {
-          if (contextMenu.message) setReplyingToMessage(contextMenu.message)
+          if (contextMenu.message) beginReply(contextMenu.message)
         }}
         onCopy={() => {
           if (contextMenu.message?.content && typeof navigator !== 'undefined' && navigator.clipboard) {
