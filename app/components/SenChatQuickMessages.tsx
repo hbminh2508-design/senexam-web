@@ -4,6 +4,7 @@ import { ArrowLeft, ExternalLink, Send } from 'lucide-react'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { BrowserPushButton, ConversationMuteButton } from '@/components/chat/ChatNotificationControls'
+import ChatHistoryPin from '@/components/chat/ChatHistoryPin'
 import { chatConversationKey, deliverLocalMessage } from '@/lib/senChatInbox'
 import { getLocalConversations, getLocalMessages, getLocalSenChatUser, isUserBlocked, saveLocalConversation, type SenChatConversation } from '@/lib/senChatStorage'
 import { isAppLockConfigured } from '@/lib/senChatMobileSecurity'
@@ -19,9 +20,11 @@ export default function SenChatQuickMessages({ userId }: { userId: string | null
   useEffect(() => {
     const refresh = () => setRevision((value) => value + 1)
     window.addEventListener('sen-chat-update', refresh)
+    window.addEventListener('senchat-sync-completed', refresh)
     window.addEventListener('storage', refresh)
     return () => {
       window.removeEventListener('sen-chat-update', refresh)
+      window.removeEventListener('senchat-sync-completed', refresh)
       window.removeEventListener('storage', refresh)
     }
   }, [])
@@ -46,6 +49,7 @@ export default function SenChatQuickMessages({ userId }: { userId: string | null
   }
 
   return <div className="flex min-h-0 flex-1 flex-col">
+    <ChatHistoryPin key={userId} userId={userId} />
     {selected ? <>
       <div className="flex items-center gap-2 border-b border-slate-200 p-2 dark:border-slate-800">
         <button aria-label="Về danh sách hội thoại" type="button" className="rounded-lg p-2 hover:bg-slate-100 dark:hover:bg-slate-800" onClick={leave}><ArrowLeft size={18} /></button>

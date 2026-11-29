@@ -28,6 +28,9 @@ test('a second device needs the same recovery password and sends only ciphertext
     const resolve = (path) => {
       if (path === './senChatAccount.mjs') return { getSenChatAccount: () => userId, senChatAccountKey: (key) => userId + ':' + key }
       if (path === './senChatStorage') return {
+        openChatHistoryStorage: () => {},
+        closeChatHistoryStorage: () => {},
+        restoreLegacySenChatHistory: () => {},
         getLocalConversations: () => conversations,
         saveLocalConversation: (conversation) => conversations.push(conversation),
         getLocalMessages: (id) => messages.get(id) || [],

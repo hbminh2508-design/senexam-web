@@ -13,7 +13,7 @@ import { isSenChatPage } from '@/lib/senChatConversationLink'
 import { isSessionLocked } from '@/lib/senChatMobileSecurity'
 import { getLocalMessages, getLocalSenChatUser, isUserBlocked, saveLocalConversation, saveLocalMessage, restoreLegacySenChatHistory } from '@/lib/senChatStorage'
 import { startHistoryVault } from '@/lib/senChatHistoryVault'
-import ChatHistoryPin from '@/components/chat/ChatHistoryPin'
+import ChatHistoryPin, { clearHistoryPinChoice } from '@/components/chat/ChatHistoryPin'
 import { supabase } from '@/lib/supabaseClient'
 import type { SenChatConversation } from '@/lib/senChatStorage'
 
@@ -91,7 +91,11 @@ export default function SenChatRuntime() {
   }, [])
 
   const userId = user?.id
-  useEffect(() => { if (userId) return startHistoryVault(userId) }, [userId])
+  useEffect(() => {
+    if (!userId) return
+    const stop = startHistoryVault(userId)
+    return () => { stop(); clearHistoryPinChoice(userId) }
+  }, [userId])
   useEffect(() => {
     setIncoming(null)
     setActive(null)

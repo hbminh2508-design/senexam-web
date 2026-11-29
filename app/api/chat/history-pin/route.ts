@@ -13,9 +13,6 @@ type PinRecord = { hash: string; date: string }
 export async function GET(request: Request) {
   const user = await getUserFromRequest(request)
   if (!user) return fail('Cần đăng nhập.', 401)
-  if (!/^[a-f0-9]{64}$/i.test(process.env.SEN_CHAT_PIN_SECRET || '')) {
-    return Response.json({ enabled: false, configured: false, legacy: false }, { headers })
-  }
   const db = chatDb()
   const { data, error } = await db.from(table).select('revision').eq('user_id', user.id).maybeSingle()
   if (error) return fail('Chưa thể tải thiết lập PIN.', 503)
@@ -28,8 +25,6 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const user = await getUserFromRequest(request)
   if (!user) return fail('Cần đăng nhập.', 401)
-  const root = process.env.SEN_CHAT_PIN_SECRET
-  if (!root || !/^[a-f0-9]{64}$/i.test(root)) return fail('Máy chủ chưa cấu hình khóa bảo vệ PIN.', 503)
   const body = await request.json().catch(() => null)
   const { action, pin, confirm, password, legacy } = body || {}
   if (!['setup', 'unlock', 'reset'].includes(action) || typeof pin !== 'string' || !/^\d{6}$/.test(pin) ||
@@ -38,6 +33,14 @@ export async function POST(request: Request) {
   const db = chatDb()
   const { data: row, error } = await db.from(table).select('*').eq('user_id', user.id).maybeSingle()
   if (error) return fail('Chưa thể đọc thiết lập PIN.', 503)
+  const environmentKey = process.env.SEN_CHAT_PIN_SECRET
+  const validKey = (key: unknown): key is string => typeof key === 'string' && /^[a-f0-9]{64}$/i.test(key)
+  const keySource = row?.key_source ?? (validKey(environmentKey) ? 'environment' : 'managed')
+  const managed = keySource === 'managed'
+    ? await db.from('sen_chat_managed_pin_key').select('secret').eq('singleton', true).single()
+    : null
+  const root = managed ? managed.data?.secret : environmentKey
+  if (!validKey(root)) return fail('Chưa thể lấy khóa bảo vệ PIN. Bạn có thể thử lại hoặc tiếp tục mà không lưu.', 503)
   const digest = (value: string) => createHmac('sha256', Buffer.from(root, 'hex')).update(value).digest()
   const hash = digest('pin:' + user.id + ':' + pin)
   const key = digest('vault:' + user.id)
@@ -102,7 +105,7 @@ export async function POST(request: Request) {
     const cipher = createCipheriv('aes-256-gcm', key, iv)
     const data = Buffer.concat([cipher.update(secret, 'utf8'), cipher.final()])
     const wrapped_secret = [iv, cipher.getAuthTag(), data].map((part) => part.toString('base64url')).join('.')
-    const saved = await db.from(table).insert({ user_id: user.id, wrapped_secret, history: [{ hash: hash.toString('hex'), date: now.toISOString() }], revision })
+    const saved = await db.from(table).insert({ user_id: user.id, wrapped_secret, key_source: keySource, history: [{ hash: hash.toString('hex'), date: now.toISOString() }], revision })
     return saved.error ? fail('Chưa thể tạo PIN. Vui lòng thử lại.', 409) : reply(secret)
   } catch {
     return fail('Chưa thể mở khóa lịch sử Sen Chat.', 503)

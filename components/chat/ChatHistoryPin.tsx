@@ -1,14 +1,21 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { chatRequest } from '@/lib/senChatBrowser'
-import { getHistoryVaultKey, restoreLegacyHistoryVault, unlockHistoryVault } from '@/lib/senChatHistoryVault'
+import { getHistoryVaultKey, unlockHistoryVault } from '@/lib/senChatHistoryVault'
 
 type Status = { enabled: boolean; configured: boolean; legacy: boolean }
 const field = 'w-full rounded-lg border border-slate-300 bg-transparent px-3 py-2 dark:border-slate-600'
+const skippedAccounts = new Set<string>()
+
+export function clearHistoryPinChoice(userId: string) {
+  skippedAccounts.delete(userId)
+}
 
 export default function ChatHistoryPin({ userId, reset = false }: { userId: string; reset?: boolean }) {
   const [ready, setReady] = useState(false)
+  const [skipped, setSkipped] = useState(() => !reset && skippedAccounts.has(userId))
   const [status, setStatus] = useState<Status>()
   const [pin, setPin] = useState('')
   const [confirm, setConfirm] = useState('')
@@ -16,6 +23,16 @@ export default function ChatHistoryPin({ userId, reset = false }: { userId: stri
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [retry, setRetry] = useState(0)
+
+  useEffect(() => {
+    if (reset) return
+    const reopen = () => {
+      skippedAccounts.delete(userId)
+      setSkipped(false)
+    }
+    window.addEventListener('sen-chat-open-history-pin', reopen)
+    return () => window.removeEventListener('sen-chat-open-history-pin', reopen)
+  }, [reset, userId])
 
   useEffect(() => {
     let active = true
@@ -26,7 +43,6 @@ export default function ChatHistoryPin({ userId, reset = false }: { userId: stri
           return
         }
         const next = await chatRequest<Status>('history-pin', undefined, 'GET', userId)
-        if (!next.enabled && !reset) await restoreLegacyHistoryVault(userId)
         if (active) setStatus(next)
       } catch (cause) {
         if (active) setError(cause instanceof Error ? cause.message : 'Chưa thể tải thiết lập PIN.')
@@ -36,7 +52,7 @@ export default function ChatHistoryPin({ userId, reset = false }: { userId: stri
   }, [userId, reset, retry])
 
   if (ready) return reset ? <p role="status">Đã đặt PIN mới. <a className="underline" href="/chat">Mở Sen Chat</a></p> : null
-  if (status && !status.enabled) return reset ? <p>Máy chủ chưa bật mã PIN Sen Chat.</p> : null
+  if (skipped) return null
   const action = reset ? 'reset' : status?.configured ? 'unlock' : 'setup'
   const form = <form className="w-full max-w-sm space-y-4 rounded-2xl bg-white p-5 text-slate-900 shadow-lg dark:bg-slate-900 dark:text-white"
     onSubmit={async (event) => {
@@ -49,6 +65,7 @@ export default function ChatHistoryPin({ userId, reset = false }: { userId: stri
           action, pin, confirm, ...(reset ? { password } : status.legacy ? { legacy: password } : {}),
         }, 'POST', userId)
         if (!reset) await unlockHistoryVault(userId, result.secret)
+        skippedAccounts.delete(userId)
         setPin('')
         setConfirm('')
         setPassword('')
@@ -57,7 +74,7 @@ export default function ChatHistoryPin({ userId, reset = false }: { userId: stri
         setError(cause instanceof Error ? cause.message : 'Chưa thể lưu thiết lập PIN.')
       } finally { setBusy(false) }
     }}>
-    <h2 className="text-lg font-bold">{reset ? 'Đặt lại mã PIN Sen Chat' : action === 'unlock' ? 'Mở khóa Sen Chat' : 'Thiết lập mã PIN Sen Chat'}</h2>
+    <h2 className="text-lg font-bold">{reset ? 'Đặt lại mã PIN Sen Chat' : action === 'unlock' ? 'Nhập mã PIN 6 số' : 'Thiết lập mã PIN 6 số'}</h2>
     {status && !(reset && !status.configured) && <>
       <p className="text-sm text-slate-600 dark:text-slate-300">Mã PIN bảo vệ lịch sử đồng bộ. Sen Chat giữ khóa đã mở trong phiên hiện tại.</p>
       {(reset || status.legacy) && <label className="block text-sm">{reset ? 'Mật khẩu tài khoản SenExam' : 'Mật khẩu đồng bộ cũ'}
@@ -78,8 +95,15 @@ export default function ChatHistoryPin({ userId, reset = false }: { userId: stri
     {!status && !error && <p role="status">Đang tải thiết lập PIN…</p>}
     {error && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p>}
     {error && !status && <button type="button" className="underline" onClick={() => { setError(''); setRetry(retry + 1) }}>Thử lại</button>}
+    {!reset && <div className="space-y-1">
+      <button type="button" disabled={busy} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold"
+        onClick={() => { skippedAccounts.add(userId); setPin(''); setConfirm(''); setPassword(''); setSkipped(true) }}>
+        Tiếp tục mà không lưu lịch sử
+      </button>
+      <p className="text-xs text-slate-600 dark:text-slate-300">Tin nhắn trên thiết bị này chỉ hiển thị tạm. Chúng biến mất khi tải lại trang, đăng xuất hoặc mở khóa lịch sử.</p>
+    </div>}
     {!reset && <a className="block text-sm text-blue-700 underline dark:text-blue-300" href="/new-change-password?tab=sen-chat-pin">Quên mã PIN Sen Chat</a>}
   </form>
-  return reset ? form : <div role="dialog" aria-modal="true" aria-label="Mã PIN Sen Chat"
-    className="fixed inset-0 z-[9999] grid place-items-center overflow-auto bg-slate-950/55 p-4 backdrop-blur-sm">{form}</div>
+  return reset ? form : createPortal(<div role="dialog" aria-modal="true" aria-label="Mã PIN Sen Chat"
+    className="fixed inset-0 z-[2147483000] grid place-items-center overflow-auto bg-slate-950/55 p-4 backdrop-blur-sm">{form}</div>, document.body)
 }

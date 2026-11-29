@@ -11,6 +11,7 @@ import { getSenChatAccount } from './senChatAccount.mjs'
 import { supabase as defaultSupabase } from '@/lib/supabaseClient'
 import {
   getLocalConversations,
+  isChatHistoryUnlocked,
   replaceLocalConversations,
   restoreLegacySenChatHistory,
   getLocalMessages,
@@ -370,6 +371,7 @@ export async function syncMessagesToServer(
   messages: any[],
   senderId?: string
 ): Promise<any> {
+  if (!isChatHistoryUnlocked()) return { success: false }
   const deviceId = getDeviceId()
   const res = await fetch('/api/chat/sync', {
     method: 'POST',
@@ -471,6 +473,7 @@ export function initDeviceRelay({
 
   // 3. Thiết bị khác yêu cầu đối soát / đồng bộ tin nhắn & danh sách nhóm/hội thoại
   channel.on('broadcast', { event: 'request_message_sync' }, ({ payload }: any) => {
+    if (!isChatHistoryUnlocked(userId)) return
     if (!payload || payload.requestingDeviceId === deviceId) return
 
     const { conversationId, requestingDeviceId } = payload
@@ -542,6 +545,7 @@ export function initDeviceRelay({
 
   // 4. Nhận phản hồi tin nhắn từ thiết bị trung gian
   channel.on('broadcast', { event: 'response_message_sync' }, ({ payload }: any) => {
+    if (!isChatHistoryUnlocked(userId)) return
     if (!payload || payload.targetDeviceId !== deviceId) return
 
     const { conversationId, messages } = payload
@@ -914,7 +918,7 @@ export async function triggerFullDeviceSync(
   const currDevId = currentDeviceId || getDeviceId()
 
   // 1. Phát yêu cầu broadcast để các thiết bị online gửi tin nhắn & nhóm đối soát
-  broadcastRequestMessageSync()
+  if (isChatHistoryUnlocked(userId)) broadcastRequestMessageSync()
 
   // 2. Kéo đồng thời danh sách nhóm/hội thoại từ Server và tin nhắn tồn đọng trên Transit Queue
   let syncedMessagesCount = 0
@@ -931,7 +935,7 @@ export async function triggerFullDeviceSync(
         method: 'GET',
         headers: groupHeaders,
       }),
-      fetch('/api/chat/sync', {
+      isChatHistoryUnlocked(userId) ? fetch('/api/chat/sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -939,7 +943,7 @@ export async function triggerFullDeviceSync(
           receiverId: userId,
           deviceId: currDevId,
         }),
-      }),
+      }) : Promise.resolve(null),
     ])
 
     if (getSenChatAccount() !== userId) return cancelled
@@ -996,7 +1000,7 @@ export async function triggerFullDeviceSync(
 
     // 2b. Hợp nhất tin nhắn tồn đọng trên Transit Queue
     try {
-      if (pullSettled.status === 'fulfilled' && pullSettled.value?.ok) {
+      if (isChatHistoryUnlocked(userId) && pullSettled.status === 'fulfilled' && pullSettled.value?.ok) {
         const data = await pullSettled.value.json().catch(() => null)
         if (getSenChatAccount() !== userId) return cancelled
         const pulledMessages: any[] = Array.isArray(data?.messages) ? data.messages : []

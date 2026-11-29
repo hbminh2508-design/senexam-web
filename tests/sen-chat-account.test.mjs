@@ -36,6 +36,7 @@ test('changing account retires the current tab and legacy mixed history stays se
     const first = await openTab('a')
     assert.deepEqual(first.getLocalConversations(), [])
     assert.equal(first.bindSenChatAccount('a'), true)
+    first.openChatHistoryStorage('a')
     first.restoreLegacySenChatHistory('a')
     assert.deepEqual(first.getLocalMessages('friend').map(({ id }) => id), ['only-a'])
     assert.equal(first.getLocalConversations()[0].lastMessage, 'only-a')
@@ -51,6 +52,7 @@ test('changing account retires the current tab and legacy mixed history stays se
 
     const second = await openTab('b')
     second.bindSenChatAccount('b')
+    second.openChatHistoryStorage('b')
     second.restoreLegacySenChatHistory('b')
     assert.deepEqual(second.getLocalMessages('friend').map(({ id }) => id), ['only-b'])
     assert.equal(second.getLocalConversations()[0].lastMessage, 'only-b')
@@ -58,6 +60,8 @@ test('changing account retires the current tab and legacy mixed history stays se
 
     const reopened = await openTab('a-again')
     reopened.bindSenChatAccount('a')
+    assert.deepEqual(reopened.getLocalMessages('friend'), [])
+    reopened.openChatHistoryStorage('a')
     reopened.restoreLegacySenChatHistory('a')
     assert.deepEqual(reopened.getLocalMessages('friend').map(({ id }) => id), ['only-a'])
     assert.equal(reopened.getConversationDraft('friend'), 'Bản nháp A')

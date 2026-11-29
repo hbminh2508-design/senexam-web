@@ -1,5 +1,24 @@
 import { getSenChatAccount, senChatAccountKey } from './senChatAccount.mjs'
 
+const unlockedHistory = new Set<string>()
+const temporaryMessages = new Map<string, Map<string, SenChatMessage[]>>()
+const omittedMessages = new Map<string, Set<string>>()
+
+export function isChatHistoryUnlocked(userId = getSenChatAccount()) {
+  return Boolean(userId && unlockedHistory.has(userId))
+}
+
+export function openChatHistoryStorage(userId: string) {
+  unlockedHistory.add(userId)
+  temporaryMessages.delete(userId)
+}
+
+export function closeChatHistoryStorage(userId: string) {
+  unlockedHistory.delete(userId)
+  temporaryMessages.delete(userId)
+  omittedMessages.delete(userId)
+}
+
 /**
  * Sen Chat Local-First Storage Engine
  * Thiết kế cho Sen Chat (chat.senexam.me).
@@ -191,6 +210,15 @@ function readAccountStorage(key: string) {
 
 function writeAccountStorage(key: string, value: string) {
   const scoped = senChatAccountKey(key)
+  if (scoped && key === STORAGE_KEYS.CONVERSATIONS && !isChatHistoryUnlocked()) {
+    const oldRows = JSON.parse(localStorage.getItem(scoped) || '[]') as SenChatConversation[]
+    const previews = new Map(oldRows.map((row) => [row.id, row]))
+    value = JSON.stringify((JSON.parse(value) as SenChatConversation[]).map((row) => {
+      if (row.id === SENAI_STUDIO_CONVERSATION_ID) return row
+      const old = previews.get(row.id)
+      return { ...row, lastMessage: old?.lastMessage, lastMessageTime: old?.lastMessageTime }
+    }))
+  }
   if (scoped) localStorage.setItem(scoped, value)
 }
 
@@ -204,7 +232,7 @@ export function replaceLocalConversations(list: SenChatConversation[]) {
 }
 
 export function restoreLegacySenChatHistory(userId: string, groups?: SenChatConversation[]) {
-  if (getSenChatAccount() !== userId) return
+  if (getSenChatAccount() !== userId || !isChatHistoryUnlocked(userId)) return
   const marker = groups ? 'legacy-groups-checked' : 'legacy-direct-checked'
   try {
     if (readAccountStorage(marker)) return
@@ -271,7 +299,9 @@ export function getLocalConversations(): SenChatConversation[] {
   try {
     const raw = readAccountStorage(STORAGE_KEYS.CONVERSATIONS)
     const list: SenChatConversation[] = raw ? JSON.parse(raw) : []
-    return list.sort((a, b) => {
+    const visible = isChatHistoryUnlocked() ? list : list.map((conversation) => conversation.id === SENAI_STUDIO_CONVERSATION_ID
+      ? conversation : { ...conversation, lastMessage: undefined, lastMessageTime: undefined })
+    return visible.sort((a, b) => {
       const pinDiff = (b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0)
       if (pinDiff !== 0) return pinDiff
       return (b.updatedAt || 0) - (a.updatedAt || 0)
@@ -298,7 +328,7 @@ export function deleteLocalConversation(convId: string): void {
   if (convId === SENAI_STUDIO_CONVERSATION_ID) return // SenAI Studio vĩnh viễn không bị xóa
   const list = getLocalConversations().filter((c) => c.id !== convId)
   writeAccountStorage(STORAGE_KEYS.CONVERSATIONS, JSON.stringify(list))
-  removeAccountStorage(`${STORAGE_KEYS.MESSAGES_PREFIX}${convId}`)
+  clearAllLocalMessages(convId)
 }
 
 export function togglePinConversation(convId: string): SenChatConversation[] {
@@ -349,7 +379,7 @@ export function applyChatReaction(conversationId: string, messageId: string, use
     }
   })
   if (updated.some((message, index) => message !== list[index])) {
-    writeAccountStorage(`${STORAGE_KEYS.MESSAGES_PREFIX}${conversationId}`, JSON.stringify(updated))
+    saveLocalMessages(conversationId, updated)
   }
   return updated
 }
@@ -394,6 +424,12 @@ export function clearConversationDraft(conversationId: string): void {
 export function getLocalMessages(conversationId: string): SenChatMessage[] {
   if (typeof window === 'undefined') return []
   try {
+    const account = getSenChatAccount()
+    if (!account) return []
+    if (!isChatHistoryUnlocked(account)) {
+      return structuredClone(temporaryMessages.get(account)?.get(conversationId) || [])
+        .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+    }
     const raw = readAccountStorage(`${STORAGE_KEYS.MESSAGES_PREFIX}${conversationId}`)
     const list: SenChatMessage[] = raw ? JSON.parse(raw) : []
 
@@ -430,6 +466,18 @@ export function saveLocalMessage(conversationId: string, message: SenChatMessage
 
 export function saveLocalMessages(conversationId: string, messages: SenChatMessage[]): void {
   if (typeof window === 'undefined') return
+  const account = getSenChatAccount()
+  if (!account) return
+  if (!isChatHistoryUnlocked(account)) {
+    const conversations = temporaryMessages.get(account) || new Map<string, SenChatMessage[]>()
+    const omitted = omittedMessages.get(account) || new Set<string>()
+    for (const message of messages) omitted.add(message.id)
+    conversations.set(conversationId, structuredClone(messages))
+    temporaryMessages.set(account, conversations)
+    omittedMessages.set(account, omitted)
+    return
+  }
+  messages = messages.filter((message) => !omittedMessages.get(account)?.has(message.id))
   writeAccountStorage(STORAGE_KEYS.MESSAGES_PREFIX + conversationId, JSON.stringify(messages))
   const latest = messages.reduce<SenChatMessage | undefined>((previous, message) => {
     if (!previous || Date.parse(message.createdAt) >= (Date.parse(previous.createdAt) || 0)) return message
@@ -448,6 +496,12 @@ export function deleteLocalMessage(conversationId: string, messageId: string): v
 
 export function clearAllLocalMessages(conversationId: string): void {
   if (typeof window === 'undefined') return
+  const account = getSenChatAccount()
+  if (!account) return
+  if (!isChatHistoryUnlocked(account)) {
+    temporaryMessages.get(account)?.delete(conversationId)
+    return
+  }
   removeAccountStorage(`${STORAGE_KEYS.MESSAGES_PREFIX}${conversationId}`)
   try {
     const convs = getLocalConversations()
@@ -861,7 +915,7 @@ export function exportLocalData(): string {
 export const exportAllChatDataJson = exportLocalData
 
 export function importLocalData(jsonString: string): boolean {
-  if (typeof window === 'undefined') return false
+  if (typeof window === 'undefined' || !isChatHistoryUnlocked()) return false
   try {
     const data = JSON.parse(jsonString)
     if (data.conversations && Array.isArray(data.conversations)) {

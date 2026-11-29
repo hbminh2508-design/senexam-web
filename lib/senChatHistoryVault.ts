@@ -2,8 +2,8 @@
 
 import { getSenChatAccount, senChatAccountKey } from './senChatAccount.mjs'
 import { chatRequest } from './senChatBrowser'
-import { deleteSecureCryptoKey, getSecureCryptoKey, saveSecureCryptoKey } from './senChatSignalProtocol'
-import { getLocalConversations, getLocalMessages, saveLocalConversation, saveLocalMessages, type SenChatConversation, type SenChatMessage } from './senChatStorage'
+import { deleteSecureCryptoKey } from './senChatSignalProtocol'
+import { closeChatHistoryStorage, getLocalConversations, getLocalMessages, openChatHistoryStorage, restoreLegacySenChatHistory, saveLocalConversation, saveLocalMessages, type SenChatConversation, type SenChatMessage } from './senChatStorage'
 
 type Envelope = { event_id: string; ciphertext: string; iv: string }
 type VaultRecord = { conversation: SenChatConversation; message: SenChatMessage }
@@ -42,15 +42,7 @@ export async function getHistoryVaultKey(userId: string): Promise<CryptoKey | nu
   return keys.get(userId) || null
 }
 
-export async function restoreLegacyHistoryVault(userId: string) {
-  const key = await getSecureCryptoKey('sen-chat-history-key:' + userId)
-  if (key && getSenChatAccount() === userId) {
-    keys.set(userId, key)
-    window.dispatchEvent(new Event('sen-chat-history-change'))
-  }
-}
-
-export async function unlockHistoryVault(userId: string, password: string, persistLegacy = false) {
+export async function unlockHistoryVault(userId: string, password: string) {
   if (password.length < 12) throw new Error('Dùng mật khẩu khôi phục ít nhất 12 ký tự.')
   const context = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveKey'])
   const key = await crypto.subtle.deriveKey({
@@ -67,9 +59,11 @@ export async function unlockHistoryVault(userId: string, password: string, persi
   } catch { throw new Error('Mật khẩu khôi phục không đúng.') }
   if (getSenChatAccount() !== userId) throw new Error('Tài khoản Sen Chat đã thay đổi.')
   keys.set(userId, key)
-  if (persistLegacy) await saveSecureCryptoKey('sen-chat-history-key:' + userId, key)
-  else void deleteSecureCryptoKey('sen-chat-history-key:' + userId).catch(() => {})
+  openChatHistoryStorage(userId)
+  restoreLegacySenChatHistory(userId)
+  void deleteSecureCryptoKey('sen-chat-history-key:' + userId).catch(() => {})
   window.dispatchEvent(new Event('sen-chat-history-change'))
+  window.dispatchEvent(new Event('senchat-sync-completed'))
 }
 
 export function startHistoryVault(userId: string) {
@@ -191,6 +185,7 @@ export function startHistoryVault(userId: string) {
     window.removeEventListener('sen-chat-history-change', schedule)
     window.removeEventListener('online', schedule)
     keys.delete(userId)
+    closeChatHistoryStorage(userId)
     flushers.delete(userId)
   }
 }
