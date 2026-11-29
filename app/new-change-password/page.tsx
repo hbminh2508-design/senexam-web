@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
+import ChatHistoryPin from '@/components/chat/ChatHistoryPin'
 import { Baloo_2, Nunito } from 'next/font/google'
 import { supabase } from '@/lib/supabaseClient'
 import { getModernThemeVars } from '@/app/components/modernTheme'
@@ -34,6 +35,16 @@ export default function NewChangePasswordPage() {
   const router = useRouter()
   const [isDark, setIsDark] = useState(false)
   const [recoveryUserId, setRecoveryUserId] = useState<string | null>(null)
+  const [pinTab, setPinTab] = useState(false)
+  const [pinUserId, setPinUserId] = useState<string | null | undefined>(undefined)
+
+  useEffect(() => {
+    setPinTab(new URLSearchParams(window.location.search).get('tab') === 'sen-chat-pin')
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      setPinUserId(session?.user.id ?? null)
+    })
+    return () => subscription.unsubscribe()
+  }, [])
 
   useEffect(() => {
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
@@ -314,6 +325,16 @@ export default function NewChangePasswordPage() {
     }
   }
 
+  if (pinTab) return <main className="grid min-h-dvh place-content-center gap-4 bg-slate-100 p-4 dark:bg-slate-950 dark:text-white">
+    <nav aria-label="Bảo mật tài khoản" className="flex flex-wrap gap-4 text-sm">
+      <Link href="/new-change-password" onClick={() => setPinTab(false)} className="underline">Đổi mật khẩu</Link>
+      <span aria-current="page" className="font-bold">Quên mã PIN Sen Chat</span>
+    </nav>
+    {pinUserId ? <ChatHistoryPin key={pinUserId} userId={pinUserId} reset /> : pinUserId === null
+      ? <p>Hãy <Link href="/new-idp" className="underline">đăng nhập SenExam</Link> để đặt lại PIN.</p>
+      : <p>Đang kiểm tra phiên đăng nhập…</p>}
+  </main>
+
   if (recoveryUserId) {
     return <main className="grid min-h-dvh place-items-center bg-slate-100 p-4 dark:bg-slate-950 dark:text-white">
       <form className="w-full max-w-md space-y-4 rounded-2xl bg-white p-6 shadow dark:bg-slate-900" onSubmit={async (event) => {
@@ -324,8 +345,14 @@ export default function NewChangePasswordPage() {
         try {
           const { data } = await supabase.auth.getUser()
           if (data.user?.id !== recoveryUserId) throw new Error('Phiên khôi phục đã hết hạn.')
-          const { error } = await supabase.auth.updateUser({ password: newPassword })
-          if (error) throw error
+          const { data: { session } } = await supabase.auth.getSession()
+          if (!session || session.user.id !== recoveryUserId) throw new Error('Phiên khôi phục đã hết hạn.')
+          const result = await fetch('/api/auth/password-change', {
+            method: 'POST',
+            headers: { Authorization: 'Bearer ' + session.access_token, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'recovery_update', newPassword, confirmPassword }),
+          })
+          if (!result.ok) throw new Error((await result.json()).error)
           setRecoveryUserId(null)
           router.replace('/new-dashboard')
         } catch (error) {
@@ -349,6 +376,8 @@ export default function NewChangePasswordPage() {
         fontFamily: 'var(--font-chg-body)',
       }}
     >
+      <Link href="/new-change-password?tab=sen-chat-pin" onClick={() => setPinTab(true)}
+        className="absolute bottom-4 right-4 z-10 rounded-lg bg-white px-3 py-2 text-sm font-bold text-blue-700 shadow dark:bg-slate-900 dark:text-blue-300">Quên mã PIN Sen Chat</Link>
       {/* Background Ambient Glows */}
       <div className="absolute -top-32 -left-32 w-96 h-96 rounded-full bg-gradient-to-tr from-amber-500/20 to-orange-500/10 blur-3xl pointer-events-none" />
       <div className="absolute -bottom-32 -right-32 w-96 h-96 rounded-full bg-gradient-to-bl from-rose-500/20 to-purple-500/10 blur-3xl pointer-events-none" />

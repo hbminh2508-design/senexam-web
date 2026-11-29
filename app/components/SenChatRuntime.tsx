@@ -13,6 +13,7 @@ import { isSenChatPage } from '@/lib/senChatConversationLink'
 import { isSessionLocked } from '@/lib/senChatMobileSecurity'
 import { getLocalMessages, getLocalSenChatUser, isUserBlocked, saveLocalConversation, saveLocalMessage, restoreLegacySenChatHistory } from '@/lib/senChatStorage'
 import { startHistoryVault } from '@/lib/senChatHistoryVault'
+import ChatHistoryPin from '@/components/chat/ChatHistoryPin'
 import { supabase } from '@/lib/supabaseClient'
 import type { SenChatConversation } from '@/lib/senChatStorage'
 
@@ -307,6 +308,7 @@ export default function SenChatRuntime() {
   }, [answer, isChat, ring])
 
   return <>
+    {userId && isChat && <ChatHistoryPin key={userId} userId={userId} />}
     {ring && <ChatIncomingCallDialog payload={ring} onAccept={() => void answer(ring, true)} onDecline={() => void answer(ring, false)} />}
     {user && active && <ChatCallModal {...active} />}
     {notice && <p role="status" className="fixed right-4 top-20 z-[9999] rounded-xl bg-slate-900 p-3 text-white shadow-xl">{notice}</p>}

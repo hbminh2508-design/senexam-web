@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getSupabaseAdmin, getUserFromRequest } from '@/lib/supabaseAdmin'
+import { chatDb } from '@/lib/senChatAlertsServer'
 import { queryDb } from '@/lib/db'
 import nodemailer from 'nodemailer'
 import crypto from 'crypto'
@@ -395,6 +396,28 @@ export async function POST(request: Request) {
     const caller = await getUserFromRequest(request)
     const supabaseAdmin = getSupabaseAdmin()
 
+    if (action === 'recovery_update') {
+      const authorization = request.headers.get('authorization')
+      if (!caller || !authorization?.startsWith('Bearer ')) return NextResponse.json({ error: 'Phiên khôi phục đã hết hạn.' }, { status: 401 })
+      if (typeof newPassword !== 'string' || newPassword !== confirmPassword || newPassword.length < 8 ||
+        newPassword.length > 72 || !/[A-Z]/.test(newPassword) || !/[a-z]/.test(newPassword) || !/[^A-Za-z]/.test(newPassword)) {
+        return NextResponse.json({ error: 'Mật khẩu phải đáp ứng yêu cầu và khớp với xác nhận.' }, { status: 400 })
+      }
+      const reuse = await chatDb().rpc('sen_password_reuse', { target: caller.id, candidate: newPassword })
+      if (reuse.error) return NextResponse.json({ error: 'Chưa thể kiểm tra lịch sử mật khẩu.' }, { status: 503 })
+      if (reuse.data) {
+        const date = new Date(reuse.data).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })
+        return NextResponse.json({ error: 'Bạn đã dùng mật khẩu này vào ngày ' + date + '.' }, { status: 409 })
+      }
+      const updated = await fetch(process.env.NEXT_PUBLIC_SUPABASE_URL + '/auth/v1/user', {
+        method: 'PUT',
+        headers: { authorization, apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: newPassword }),
+      })
+      if (!updated.ok) return NextResponse.json({ error: 'Supabase chưa thể cập nhật mật khẩu. Vui lòng xác minh lại phiên.' }, { status: 400 })
+      return NextResponse.json({ success: true })
+    }
+
     let targetUserId = caller?.id
     let targetEmail = ''
 
@@ -615,10 +638,18 @@ export async function POST(request: Request) {
 
           // Xóa OTP sau khi sử dụng thành công
           delete otpStore[targetUserId]
+        } else {
+          return NextResponse.json({ error: 'Cần xác minh trước khi đổi mật khẩu.' }, { status: 400 })
         }
       }
 
       // Cập nhật mật khẩu mới qua Service Role
+      const reuse = await chatDb().rpc('sen_password_reuse', { target: targetUserId, candidate: newPassword })
+      if (reuse.error) return NextResponse.json({ error: 'Chưa thể kiểm tra lịch sử mật khẩu. Vui lòng thử lại.' }, { status: 503 })
+      if (reuse.data) {
+        const date = new Date(reuse.data).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })
+        return NextResponse.json({ error: 'Bạn đã dùng mật khẩu này vào ngày ' + date + '.' }, { status: 409 })
+      }
       const nextCount = passwordChangeCount + 1
       const { error: updateError } = await supabaseAdmin.auth.admin.updateUserById(targetUserId, {
         password: newPassword,

@@ -2,19 +2,24 @@
 
 import { useEffect, useState } from 'react'
 import { getHistoryVaultKey, unlockHistoryVault } from '@/lib/senChatHistoryVault'
+import { chatRequest } from '@/lib/senChatBrowser'
 
 export default function ChatHistoryVaultControls({ userId }: { userId: string }) {
   const [ready, setReady] = useState(false)
+  const [legacyMode, setLegacyMode] = useState(false)
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
   useEffect(() => {
     let active = true
+    void chatRequest<{ enabled: boolean }>('history-pin', undefined, 'GET', userId)
+      .then((result) => { if (active) setLegacyMode(!result.enabled) }).catch(() => {})
     void getHistoryVaultKey(userId).then((key) => { if (active) setReady(Boolean(key)) }).catch(() => {})
     const update = (event: Event) => setStatus((event as CustomEvent<string>).detail)
     window.addEventListener('sen-chat-history-status', update)
     return () => { active = false; window.removeEventListener('sen-chat-history-status', update) }
   }, [userId])
+  if (!legacyMode) return <a className="text-sm text-sky-600 underline" href="/new-change-password?tab=sen-chat-pin">Đặt lại mã PIN Sen Chat</a>
   return <section className="space-y-2 rounded-2xl border border-slate-200 p-4 dark:border-slate-700">
     <h4 className="text-sm font-bold">Đồng bộ lịch sử mã hóa</h4>
     <p className="text-xs text-slate-500">Dùng cùng mật khẩu khôi phục riêng trên từng thiết bị. Sau khi mở khóa, Sen Chat tự sao lưu và tải lịch sử.</p>
@@ -25,7 +30,7 @@ export default function ChatHistoryVaultControls({ userId }: { userId: string })
         onClick={async () => {
           setBusy(true)
           try {
-            await unlockHistoryVault(userId, password)
+            await unlockHistoryVault(userId, password, true)
             setPassword('')
             setReady(true)
             setStatus('Đang đồng bộ lịch sử…')

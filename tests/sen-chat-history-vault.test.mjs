@@ -36,6 +36,7 @@ test('a second device needs the same recovery password and sends only ciphertext
       if (path === './senChatSignalProtocol') return {
         getSecureCryptoKey: async (name) => keys.get(name),
         saveSecureCryptoKey: async (name, key) => keys.set(name, key),
+        deleteSecureCryptoKey: async (name) => keys.delete(name),
       }
       if (path === './senChatBrowser') return { chatRequest: async (route, body, _method, account) => {
         assert.equal(account, userId)

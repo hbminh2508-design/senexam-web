@@ -2,7 +2,7 @@
 
 import { getSenChatAccount, senChatAccountKey } from './senChatAccount.mjs'
 import { chatRequest } from './senChatBrowser'
-import { getSecureCryptoKey, saveSecureCryptoKey } from './senChatSignalProtocol'
+import { deleteSecureCryptoKey, getSecureCryptoKey, saveSecureCryptoKey } from './senChatSignalProtocol'
 import { getLocalConversations, getLocalMessages, saveLocalConversation, saveLocalMessages, type SenChatConversation, type SenChatMessage } from './senChatStorage'
 
 type Envelope = { event_id: string; ciphertext: string; iv: string }
@@ -23,7 +23,6 @@ export async function flushHistoryVault(userId: string) {
 }
 const toBase64 = (bytes: Uint8Array) => btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(''))
 const fromBase64 = (value: string) => Uint8Array.from(atob(value), (byte) => byte.charCodeAt(0))
-const keyName = (userId: string) => 'sen-chat-history-key:' + userId
 
 async function seal(key: CryptoKey, userId: string, id: string, value: string): Promise<Envelope> {
   const iv = crypto.getRandomValues(new Uint8Array(12))
@@ -40,10 +39,18 @@ async function open(key: CryptoKey, userId: string, entry: Envelope) {
 }
 
 export async function getHistoryVaultKey(userId: string): Promise<CryptoKey | null> {
-  return keys.get(userId) || await getSecureCryptoKey(keyName(userId))
+  return keys.get(userId) || null
 }
 
-export async function unlockHistoryVault(userId: string, password: string) {
+export async function restoreLegacyHistoryVault(userId: string) {
+  const key = await getSecureCryptoKey('sen-chat-history-key:' + userId)
+  if (key && getSenChatAccount() === userId) {
+    keys.set(userId, key)
+    window.dispatchEvent(new Event('sen-chat-history-change'))
+  }
+}
+
+export async function unlockHistoryVault(userId: string, password: string, persistLegacy = false) {
   if (password.length < 12) throw new Error('Dùng mật khẩu khôi phục ít nhất 12 ký tự.')
   const context = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveKey'])
   const key = await crypto.subtle.deriveKey({
@@ -59,8 +66,9 @@ export async function unlockHistoryVault(userId: string, password: string) {
     if (!known || await open(key, userId, known) !== configValue) throw new Error()
   } catch { throw new Error('Mật khẩu khôi phục không đúng.') }
   if (getSenChatAccount() !== userId) throw new Error('Tài khoản Sen Chat đã thay đổi.')
-  await saveSecureCryptoKey(keyName(userId), key)
   keys.set(userId, key)
+  if (persistLegacy) await saveSecureCryptoKey('sen-chat-history-key:' + userId, key)
+  else void deleteSecureCryptoKey('sen-chat-history-key:' + userId).catch(() => {})
   window.dispatchEvent(new Event('sen-chat-history-change'))
 }
 
