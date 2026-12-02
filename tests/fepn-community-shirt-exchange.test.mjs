@@ -128,4 +128,17 @@ test('FEP&N Community [4]: Bảo mật API, RLS, tách bảng liên hệ, phân 
   const mw = fs.readFileSync(path.join(process.cwd(), 'middleware.ts'), 'utf8')
   assert.ok(mw.includes("pathname.startsWith('/cong-dong')"), 'Middleware FEPN phải cho phép /cong-dong đi qua')
   assert.ok(mw.includes("'cong-dong'"), 'RESERVED_SLUGS phải chứa cong-dong')
+  assert.ok(mw.includes("'/cong-dong'"), 'MOBILE_PASSTHROUGH_PREFIXES phải chứa /cong-dong')
+
+  const bubble = fs.readFileSync(path.join(process.cwd(), 'app/components/SenChatFloatingBubble.tsx'), 'utf8')
+  assert.ok(bubble.includes("pathname?.startsWith('/cong-dong')"), 'SenChatFloatingBubble phải ẩn trên /cong-dong và các trang FEPN')
+
+  const fepnDash = fs.readFileSync(path.join(process.cwd(), 'app/fepn-dashboard/page.tsx'), 'utf8')
+  assert.ok(fepnDash.includes('href="/cong-dong"'), 'fepn-dashboard phải có nút tới /cong-dong')
+
+  const tsvDash = fs.readFileSync(path.join(process.cwd(), 'app/tsv-fepn/dashboard/page.tsx'), 'utf8')
+  assert.ok(tsvDash.includes('href="/cong-dong"'), 'tsv-fepn/dashboard phải có nút tới /cong-dong')
+
+  const mobileDash = fs.readFileSync(path.join(process.cwd(), 'app/m/page.tsx'), 'utf8')
+  assert.ok(mobileDash.includes('href="/cong-dong"'), 'app/m/page.tsx phải có nút tới /cong-dong trên mobile')
 })

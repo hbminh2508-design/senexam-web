@@ -95,6 +95,7 @@ export default function SenChatFloatingBubble() {
     pathname?.startsWith('/baucu') ||
     pathname?.startsWith('/fepn-') ||
     pathname?.startsWith('/tsv-fepn') ||
+    pathname?.startsWith('/cong-dong') ||
     (typeof window !== 'undefined' &&
       (window.location.hostname.includes('fepn.') || window.location.hostname.includes('tsv.fepn.')))
   )

@@ -363,6 +363,7 @@ export function middleware(request: NextRequest) {
       '/new-reset-password',
       '/sengraph',
       '/nopquylop',
+      '/cong-dong',
       '/privacy',
       '/terms',
     ]
