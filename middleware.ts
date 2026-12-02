@@ -807,7 +807,8 @@ export function middleware(request: NextRequest) {
       pathname.startsWith('/seb') ||
       pathname.startsWith('/new-') ||
       pathname.startsWith('/sengraph') ||
-      pathname.startsWith('/chat')
+      pathname.startsWith('/chat') ||
+      pathname.startsWith('/cong-dong')
     ) {
       return applySecurityHeaders(NextResponse.next())
     }
@@ -826,6 +827,7 @@ export function middleware(request: NextRequest) {
       'auth',
       'sengraph',
       'chat',
+      'cong-dong',
       'reset-password',
       'fepn-reset-password',
       'seb-dashboard',
