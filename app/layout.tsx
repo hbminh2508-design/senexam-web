@@ -16,6 +16,9 @@ const SenChatRuntime = dynamic(() => import("./components/SenChatRuntime"));
 const ExamOrientationPrompt = dynamic(
   () => import("./components/ExamOrientationPrompt")
 );
+const MaintenanceCurtain = dynamic(
+  () => import("./components/MaintenanceCurtain")
+);
 
 // Tắt preload để ngăn trình duyệt chặn render critical path chờ tải các tệp .woff2
 const geistSans = Geist({
@@ -138,6 +141,7 @@ export default function RootLayout({
         </main>
         <SenChatFloatingBubble />
         <SenChatRuntime />
+        <MaintenanceCurtain />
       </body>
     </html>
   );
