@@ -1,17 +1,30 @@
 import { NextResponse } from 'next/server'
-import { getSupabaseAdmin, requireAdmin } from '@/lib/supabaseAdmin'
-import { getCommunityModuleByKey } from '@/lib/communityRegistry'
+import { getSupabaseAdmin, getUserFromRequest, requireAdmin } from '@/lib/supabaseAdmin'
+import { getCommunityModuleByKey, isCommunityAdminEmail } from '@/lib/communityRegistry'
 import { isValidShirtSize } from '@/lib/shirtExchange'
 
 export const dynamic = 'force-dynamic'
 
+async function requireCommunityAdmin(request: Request) {
+  const globalAdmin = await requireAdmin(request)
+  if (globalAdmin) return globalAdmin
+
+  const user = await getUserFromRequest(request)
+  if (!user) return null
+
+  if (isCommunityAdminEmail(user.email)) {
+    return user
+  }
+  return null
+}
+
 /**
  * GET /api/cong-dong/admin
- * Chỉ tài khoản có quyền admin/collab mới được truy cập (xác thực tại backend).
+ * Chỉ tài khoản có quyền admin/collab hoặc admin cộng đồng mới được truy cập (xác thực tại backend).
  */
 export async function GET(request: Request) {
   try {
-    const admin = await requireAdmin(request)
+    const admin = await requireCommunityAdmin(request)
     if (!admin) {
       return NextResponse.json({ error: 'Không có quyền quản trị cộng đồng' }, { status: 403 })
     }
@@ -93,7 +106,7 @@ export async function GET(request: Request) {
  */
 export async function POST(request: Request) {
   try {
-    const admin = await requireAdmin(request)
+    const admin = await requireCommunityAdmin(request)
     if (!admin) {
       return NextResponse.json({ error: 'Không có quyền quản trị cộng đồng' }, { status: 403 })
     }

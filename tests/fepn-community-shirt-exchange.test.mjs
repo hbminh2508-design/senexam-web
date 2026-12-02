@@ -148,4 +148,10 @@ test('FEP&N Community [4]: Bảo mật API, RLS, tách bảng liên hệ, phân 
 
   const fepnLogin = fs.readFileSync(path.join(process.cwd(), 'app/fepn-login/page.tsx'), 'utf8')
   assert.ok(fepnLogin.includes("params.get('returnUrl')"), 'fepn-login phải hỗ trợ quay lại returnUrl sau đăng nhập')
+
+  const registry = fs.readFileSync(path.join(process.cwd(), 'lib/communityRegistry.mjs'), 'utf8')
+  assert.ok(registry.includes('25024009@vnu.edu.vn'), 'Community registry phải cấp quyền admin cộng đồng cho 25024009@vnu.edu.vn')
+
+  const supabaseAdminFile = fs.readFileSync(path.join(process.cwd(), 'lib/supabaseAdmin.ts'), 'utf8')
+  assert.ok(!supabaseAdminFile.includes('25024009@vnu.edu.vn'), 'Tuyệt đối không cấp quyền global admin cho 25024009@vnu.edu.vn')
 })

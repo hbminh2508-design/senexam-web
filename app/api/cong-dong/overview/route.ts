@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getSupabaseAdmin, getUserFromRequest } from '@/lib/supabaseAdmin'
-import { getEnabledCommunityModules } from '@/lib/communityRegistry'
+import { getEnabledCommunityModules, isCommunityAdminEmail } from '@/lib/communityRegistry'
 
 export const dynamic = 'force-dynamic'
 
@@ -49,7 +49,10 @@ export async function GET(request: Request) {
       .eq('user_id', user.id)
       .eq('is_read', false)
 
-    const isAdmin = profile?.role === 'admin' || profile?.role === 'collab'
+    const isAdmin =
+      profile?.role === 'admin' ||
+      profile?.role === 'collab' ||
+      isCommunityAdminEmail(user.email)
     const fallbackFullName =
       profile?.full_name ||
       myExchanges?.[0]?.full_name ||
