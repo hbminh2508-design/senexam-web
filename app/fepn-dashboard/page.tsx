@@ -580,9 +580,6 @@ export default function FepnDashboardMainPage() {
             <h1 className="text-3xl font-black" style={{ fontFamily: 'var(--font-fepn-heading)' }}>
               Dashboard Tài Liệu FEPN
             </h1>
-            <p className="text-sm text-slate-600 dark:text-slate-300">
-              Cổng tra cứu học liệu, môn học, slide bài giảng, video và đề thi chính thức của Khoa Vật lý kỹ thuật & Công nghệ Nano.
-            </p>
           </div>
 
           <div className="rounded-2xl border border-sky-500/20 bg-sky-500/10 p-4 text-xs font-semibold text-sky-800 dark:text-sky-200 text-left flex gap-3 items-start">
@@ -687,7 +684,7 @@ export default function FepnDashboardMainPage() {
                   </span>
                 </div>
                 <p className="hidden sm:block text-[11px] text-slate-500 dark:text-slate-400 font-medium">
-                  Đây là website do sinh viên tạo ra, không đại diện cho bất kỳ cá nhân hay tập thể nào của Khoa VLKT&CNNN, Trường Đại học Công nghệ
+                  Cổng học liệu sinh viên FEPN
                 </p>
               </div>
             </Link>

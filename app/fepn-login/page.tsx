@@ -1108,7 +1108,7 @@ export default function FepnLoginPage() {
             <p className="text-xs text-slate-500">
               {mode === 'forgot'
                 ? 'Thiết lập lại mật khẩu tài khoản sinh viên FEPN (@vnu.edu.vn)'
-                : 'Đây là website do sinh viên tạo ra, không đại diện cho bất kỳ cá nhân hay tập thể nào của Khoa VLKT&CNNN, Trường Đại học Công nghệ'}
+                : 'Cổng học liệu & cộng đồng sinh viên FEPN'}
             </p>
           </div>
         </div>

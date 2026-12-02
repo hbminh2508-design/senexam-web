@@ -1286,7 +1286,7 @@ export default function FepnRecapPage() {
                   </span>
                 </div>
                 <p className="hidden sm:block text-[11px] text-slate-500 font-medium">
-                  Đây là website do sinh viên tạo ra, không đại diện cho bất kỳ cá nhân hay tập thể nào của Khoa VLKT&CNNN, Trường Đại học Công nghệ
+                  Kỷ Yếu & Hoạt Động FEPN - UET VNU
                 </p>
               </div>
             </Link>

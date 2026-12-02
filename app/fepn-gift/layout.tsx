@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import FepnDisclaimerFooter from '@/components/FepnDisclaimerFooter'
 
 export const metadata: Metadata = {
   title: 'Tài liệu FEPN - Đổi Quà & Vòng Quay May Mắn',
@@ -15,5 +16,10 @@ export default function FepnGiftLayout({
 }: {
   children: React.ReactNode
 }) {
-  return <>{children}</>
+  return (
+    <div className="flex min-h-screen flex-col">
+      <div className="flex-1">{children}</div>
+      <FepnDisclaimerFooter />
+    </div>
+  )
 }
