@@ -46,6 +46,7 @@ export default function ShirtExchangePage() {
   const [items, setItems] = useState<PublicShirtExchange[]>([])
   const [sizeCounts, setSizeCounts] = useState<Record<string, number>>({})
   const [myActiveExchange, setMyActiveExchange] = useState<PublicShirtExchange | null>(null)
+  const [hasPostedBefore, setHasPostedBefore] = useState(false)
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -139,6 +140,7 @@ export default function ShirtExchangePage() {
 
         setSizeCounts(data.sizeCounts || {})
         setMyActiveExchange(data.myActiveExchange || null)
+        setHasPostedBefore(Boolean(data.hasPostedBefore || data.myActiveExchange))
         setHasMore(Boolean(data.hasMore))
         setPage(targetPage)
         setItems((prev) => (append ? [...prev, ...(data.items || [])] : data.items || []))
@@ -194,7 +196,7 @@ export default function ShirtExchangePage() {
       router.push(getLoginUrl())
       return
     }
-    if (myActiveExchange) {
+    if (myActiveExchange || hasPostedBefore) {
       router.push('/cong-dong/trao-doi-size-ao/cua-toi')
       return
     }
@@ -355,7 +357,7 @@ export default function ShirtExchangePage() {
               className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-sky-600 hover:bg-sky-700 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition"
             >
               <Plus className="h-4 w-4" />
-              <span>{myActiveExchange ? 'Quản lý nguyện vọng' : 'Đăng nguyện vọng đổi áo'}</span>
+              <span>{(myActiveExchange || hasPostedBefore) ? 'Quản lý nguyện vọng' : 'Đăng nguyện vọng đổi áo'}</span>
             </button>
           </div>
         </div>

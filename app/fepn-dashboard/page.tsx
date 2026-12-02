@@ -717,7 +717,7 @@ export default function FepnDashboardMainPage() {
             <Link
               href="/cong-dong"
               className="inline-flex items-center rounded-xl border border-sky-500/30 bg-sky-600 hover:bg-sky-700 text-white px-3 py-2 text-xs font-bold transition shadow-sm hover:scale-105"
-              title="Cộng đồng Sinh viên FEP&N"
+              title="Cộng đồng Sinh viên FEPN"
             >
               <span>Cộng đồng</span>
             </Link>

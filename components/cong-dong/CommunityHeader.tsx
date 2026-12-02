@@ -28,7 +28,7 @@ interface CommunityHeaderProps {
 export default function CommunityHeader({
   account,
   title = 'CỘNG ĐỒNG',
-  subtitle = 'Sinh viên FEP&N — UET VNU',
+  subtitle = 'Sinh viên FEPN — UET VNU',
 }: CommunityHeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [homeHref, setHomeHref] = useState('/fepn-dashboard')
@@ -53,7 +53,7 @@ export default function CommunityHeader({
         <div className="flex items-center gap-3 min-w-0">
           <Link href="/cong-dong" className="flex items-center gap-3 group min-w-0">
             <div className="relative h-10 w-10 sm:h-11 sm:w-11 shrink-0 overflow-hidden rounded-2xl border border-sky-500/20 bg-white p-0.5 shadow-sm group-hover:scale-105 transition">
-              <Image src="/fepn-logo.png" alt="FEP&N Logo" fill className="object-contain" priority />
+              <Image src="/fepn-logo.png" alt="FEPN Logo" fill className="object-contain" priority />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
@@ -61,7 +61,7 @@ export default function CommunityHeader({
                   {title}
                 </h1>
                 <span className="hidden sm:inline-flex rounded-md bg-sky-500/10 border border-sky-500/30 px-2 py-0.5 text-[10px] font-extrabold uppercase text-sky-700 dark:text-sky-300">
-                  FEP&N
+                  FEPN
                 </span>
               </div>
               <p className="hidden sm:block text-[11px] text-slate-500 dark:text-slate-400 font-medium truncate">

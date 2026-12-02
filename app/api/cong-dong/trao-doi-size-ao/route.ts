@@ -59,10 +59,19 @@ export async function GET(request: Request) {
       }
     }
 
-    // 2. Lấy nguyện vọng active của chính người dùng hiện tại để phục vụ Smart Matching
+    // 2. Lấy nguyện vọng active & kiểm tra tài khoản đã từng đăng tin chưa (mỗi tài khoản chỉ đăng 1 lần)
     const myActiveExchange = user
       ? activeRows.find((r: any) => r.user_id === user.id) || null
       : null
+
+    let hasPostedBefore = Boolean(myActiveExchange)
+    if (user && !hasPostedBefore) {
+      const { count: myTotalCount } = await db
+        .from('community_shirt_exchanges')
+        .select('id', { count: 'exact', head: true })
+        .eq('user_id', user.id)
+      hasPostedBefore = Boolean(myTotalCount && myTotalCount > 0)
+    }
 
     // 3. Áp dụng bộ lọc
     let filtered = activeRows
@@ -92,6 +101,7 @@ export async function GET(request: Request) {
       hasMore: start + limit < total,
       sizeCounts,
       myActiveExchange,
+      hasPostedBefore,
     })
   } catch (err: any) {
     return NextResponse.json({ error: err?.message || 'Lỗi tải danh sách trao đổi size áo' }, { status: 500 })
@@ -126,6 +136,19 @@ export async function POST(request: Request) {
     const { fullName, className, phoneNumber, currentSize, desiredSize, note } = validation.data
     const db: any = getSupabaseAdmin()
 
+    // Giới hạn mỗi tài khoản chỉ được đăng tin đổi áo một lần duy nhất trên toàn hệ thống
+    const { count: existingPostCount } = await db
+      .from('community_shirt_exchanges')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', user.id)
+
+    if (existingPostCount && existingPostCount > 0) {
+      return NextResponse.json(
+        { error: 'Mỗi tài khoản chỉ được đăng tin đổi áo một lần duy nhất trên hệ thống.' },
+        { status: 409 }
+      )
+    }
+
     // Gọi RPC nguyên tử tạo exchange + contact trong cùng transaction
     const { data: rpcRes, error: rpcErr } = await db.rpc('create_shirt_exchange_with_contact', {
       p_current_size: currentSize,
@@ -139,7 +162,8 @@ export async function POST(request: Request) {
 
     if (rpcErr || !rpcRes?.success) {
       const msg = rpcRes?.error || rpcErr?.message || 'Không thể đăng nguyện vọng đổi áo.'
-      const status = msg.includes('đang hoạt động') ? 409 : 400
+      const status =
+        msg.includes('đang hoạt động') || msg.includes('một lần duy nhất') ? 409 : 400
       return NextResponse.json({ error: msg }, { status })
     }
 

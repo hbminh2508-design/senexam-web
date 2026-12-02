@@ -294,7 +294,7 @@ export default function MobileDashboardPage() {
             <span className="text-[10px] font-bold text-slate-800 dark:text-slate-200">Kho Đề</span>
           </Link>
 
-          {/* Cộng đồng FEP&N */}
+          {/* Cộng đồng FEPN */}
           <Link
             href="/cong-dong"
             className="flex flex-col items-center justify-center p-2.5 rounded-2xl bg-white dark:bg-slate-900 border border-black/5 dark:border-white/10 shadow-xs active:scale-95 transition space-y-1 text-center"

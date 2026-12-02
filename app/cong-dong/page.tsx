@@ -66,7 +66,7 @@ export default function CommunityHomePage() {
       <CommunityHeader
         account={account}
         title="CỘNG ĐỒNG"
-        subtitle="Không gian kết nối & hỗ trợ sinh viên FEP&N"
+        subtitle="Không gian kết nối & hỗ trợ sinh viên FEPN"
       />
 
       <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
@@ -132,7 +132,7 @@ export default function CommunityHomePage() {
             <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 shadow-sm">
               <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-sky-600 dark:text-sky-400">
                 <Users className="h-4 w-4" />
-                <span>Cổng thông tin Cộng đồng FEP&N</span>
+                <span>Cổng thông tin Cộng đồng FEPN</span>
               </div>
               <h2 className="mt-2 text-xl sm:text-2xl font-black tracking-tight text-slate-900 dark:text-white">
                 Kết nối & Hỗ trợ Sinh viên
@@ -289,7 +289,7 @@ export default function CommunityHomePage() {
               ) : (
                 <div className="mt-4 space-y-3">
                   <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    Đăng nhập bằng tài khoản sinh viên FEP&N để đăng nguyện vọng, ghép cặp tự động và xem thông tin liên hệ.
+                    Đăng nhập bằng tài khoản sinh viên FEPN để đăng nguyện vọng, ghép cặp tự động và xem thông tin liên hệ.
                   </p>
                   <Link
                     href="/new-idp?returnUrl=/cong-dong"
