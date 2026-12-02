@@ -28,7 +28,7 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: 'Module không tồn tại trong hệ thống' }, { status: 404 })
     }
 
-    const db = getSupabaseAdmin()
+    const db: any = getSupabaseAdmin()
 
     if (moduleKey === 'shirt-exchange') {
       let query = db
@@ -108,7 +108,7 @@ export async function POST(request: Request) {
       )
     }
 
-    const db = getSupabaseAdmin()
+    const db: any = getSupabaseAdmin()
 
     if (moduleKey !== 'shirt-exchange') {
       return NextResponse.json({ error: 'Module không hợp lệ' }, { status: 400 })

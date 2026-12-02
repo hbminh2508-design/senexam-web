@@ -46,7 +46,7 @@ export async function GET(
       return NextResponse.json({ error: 'Thiếu ID bài đăng' }, { status: 400 })
     }
 
-    const db = getSupabaseAdmin()
+    const db: any = getSupabaseAdmin()
     const { data: exchange } = await db
       .from('community_shirt_exchanges')
       .select('id, user_id, current_size, desired_size, note, status, is_hidden')

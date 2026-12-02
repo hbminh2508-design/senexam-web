@@ -12,7 +12,7 @@ export async function PATCH(request: Request) {
 
     const body = await request.json().catch(() => ({}))
     const notificationId = body?.notificationId
-    const db = getSupabaseAdmin()
+    const db: any = getSupabaseAdmin()
 
     if (notificationId) {
       await db

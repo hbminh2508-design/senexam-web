@@ -11,7 +11,7 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: 'Chưa đăng nhập' }, { status: 401 })
     }
 
-    const db = getSupabaseAdmin()
+    const db: any = getSupabaseAdmin()
 
     const { data: myExchanges, error } = await db
       .from('community_shirt_exchanges')

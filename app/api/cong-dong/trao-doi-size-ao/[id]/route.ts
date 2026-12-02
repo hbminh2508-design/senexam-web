@@ -22,7 +22,7 @@ export async function PATCH(
     const body = await request.json().catch(() => null)
     const action = body?.action
 
-    const db = getSupabaseAdmin()
+    const db: any = getSupabaseAdmin()
     const { data: existing, error: fetchErr } = await db
       .from('community_shirt_exchanges')
       .select('*')

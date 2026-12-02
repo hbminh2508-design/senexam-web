@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic'
 
 export async function GET(request: Request) {
   try {
-    const db = getSupabaseAdmin()
+    const db: any = getSupabaseAdmin()
     const user = await getUserFromRequest(request)
 
     const { count: activeShirtCount } = await db

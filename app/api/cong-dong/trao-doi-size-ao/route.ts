@@ -30,7 +30,7 @@ function checkPostRateLimit(userId: string, maxReqs = 5, windowMs = 5 * 60 * 100
  */
 export async function GET(request: Request) {
   try {
-    const db = getSupabaseAdmin()
+    const db: any = getSupabaseAdmin()
     const user = await getUserFromRequest(request)
     const { searchParams } = new URL(request.url)
 
@@ -124,7 +124,7 @@ export async function POST(request: Request) {
     }
 
     const { fullName, className, phoneNumber, currentSize, desiredSize, note } = validation.data
-    const db = getSupabaseAdmin()
+    const db: any = getSupabaseAdmin()
 
     // Gọi RPC nguyên tử tạo exchange + contact trong cùng transaction
     const { data: rpcRes, error: rpcErr } = await db.rpc('create_shirt_exchange_with_contact', {
