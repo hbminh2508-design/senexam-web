@@ -84,7 +84,20 @@ export default function ShirtExchangePage() {
 
   const getToken = async () => {
     const { data } = await supabase.auth.getSession()
-    return data?.session?.access_token || null
+    if (data?.session?.access_token) return data.session.access_token
+    const { data: refreshed } = await supabase.auth.refreshSession()
+    return refreshed?.session?.access_token || null
+  }
+
+  const getLoginUrl = () => {
+    const returnUrl = encodeURIComponent('/cong-dong/trao-doi-size-ao')
+    if (typeof window !== 'undefined') {
+      const host = window.location.hostname
+      if (host.startsWith('tsv.fepn.') || host.startsWith('fepn.')) {
+        return `/fepn-login?returnUrl=${returnUrl}`
+      }
+    }
+    return `/new-idp?returnUrl=${returnUrl}`
   }
 
   const loadAccountAndFeed = useCallback(
@@ -143,6 +156,17 @@ export default function ShirtExchangePage() {
     loadAccountAndFeed(1, false)
   }, [loadAccountAndFeed])
 
+  useEffect(() => {
+    const { data: authListener } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'SIGNED_OUT') {
+        loadAccountAndFeed(1, false)
+      }
+    })
+    return () => {
+      authListener?.subscription?.unsubscribe()
+    }
+  }, [loadAccountAndFeed])
+
   // Supabase Realtime: chỉ lắng nghe thay đổi bảng công khai community_shirt_exchanges (KHÔNG chứa thông tin liên hệ)
   useEffect(() => {
     const channel = supabase
@@ -161,17 +185,22 @@ export default function ShirtExchangePage() {
     }
   }, [loadAccountAndFeed])
 
-  const handleOpenPostModal = () => {
-    if (!account) {
-      router.push('/new-idp?returnUrl=/cong-dong/trao-doi-size-ao')
+  const handleOpenPostModal = async () => {
+    const { data } = await supabase.auth.getSession()
+    const session = data?.session
+    const token = session?.access_token || (await getToken())
+
+    if (!account && !token) {
+      router.push(getLoginUrl())
       return
     }
     if (myActiveExchange) {
       router.push('/cong-dong/trao-doi-size-ao/cua-toi')
       return
     }
-    setFormFullName(account.fullName || '')
-    setFormClassName(account.className || '')
+    const meta = (session?.user?.user_metadata || {}) as Record<string, any>
+    setFormFullName((prev) => account?.fullName || prev || meta.full_name || '')
+    setFormClassName((prev) => account?.className || prev || meta.class_name || '')
     setFormError(null)
     setShowPostModal(true)
   }
@@ -200,7 +229,7 @@ export default function ShirtExchangePage() {
     try {
       const token = await getToken()
       if (!token) {
-        router.push('/new-idp?returnUrl=/cong-dong/trao-doi-size-ao')
+        router.push(getLoginUrl())
         return
       }
       const res = await fetch('/api/cong-dong/trao-doi-size-ao', {
@@ -236,15 +265,15 @@ export default function ShirtExchangePage() {
   }
 
   const handleViewContact = async (exchangeId: string) => {
-    if (!account) {
+    const token = await getToken()
+    if (!account && !token) {
       showToastMsg('error', 'Vui lòng đăng nhập để xem thông tin liên hệ.')
-      router.push('/new-idp?returnUrl=/cong-dong/trao-doi-size-ao')
+      router.push(getLoginUrl())
       return
     }
     setContactLoadingId(exchangeId)
     setCopiedPhone(false)
     try {
-      const token = await getToken()
       const res = await fetch(`/api/cong-dong/trao-doi-size-ao/${exchangeId}/contact`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       })

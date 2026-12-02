@@ -423,6 +423,11 @@ export default function FepnLoginPage() {
   // Điểm đến sau khi hoàn tất đăng nhập
   const getPostLoginDestination = () => {
     if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search)
+      const returnUrl = params.get('returnUrl') || params.get('next') || params.get('redirect') || ''
+      if (returnUrl && returnUrl.startsWith('/') && !returnUrl.startsWith('//')) {
+        return returnUrl
+      }
       const host = window.location.hostname
       if (host.startsWith('tsv.fepn.') || host.startsWith('fepn.')) {
         return '/fepn-dashboard'

@@ -141,4 +141,11 @@ test('FEP&N Community [4]: Bảo mật API, RLS, tách bảng liên hệ, phân 
 
   const mobileDash = fs.readFileSync(path.join(process.cwd(), 'app/m/page.tsx'), 'utf8')
   assert.ok(mobileDash.includes('href="/cong-dong"'), 'app/m/page.tsx phải có nút tới /cong-dong trên mobile')
+
+  const shirtPage = fs.readFileSync(path.join(process.cwd(), 'app/cong-dong/trao-doi-size-ao/page.tsx'), 'utf8')
+  assert.ok(shirtPage.includes('onAuthStateChange'), 'Trang trao đổi size áo phải đồng bộ lại phiên khi auth thay đổi')
+  assert.ok(shirtPage.includes('getLoginUrl') && shirtPage.includes('refreshSession'), 'Trang trao đổi size áo phải kiểm tra/làm mới phiên và điều hướng đúng cổng đăng nhập theo subdomain')
+
+  const fepnLogin = fs.readFileSync(path.join(process.cwd(), 'app/fepn-login/page.tsx'), 'utf8')
+  assert.ok(fepnLogin.includes("params.get('returnUrl')"), 'fepn-login phải hỗ trợ quay lại returnUrl sau đăng nhập')
 })

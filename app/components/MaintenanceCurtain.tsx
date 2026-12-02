@@ -6,8 +6,8 @@ import { usePathname } from 'next/navigation'
 import { Wrench, Clock, Sparkles, Eye, ShieldCheck } from 'lucide-react'
 import { supabase } from '@/lib/supabaseClient'
 
-// 21:00:00 (9h00 tối) ngày 02/12/2026 theo múi giờ Việt Nam (UTC+7)
-export const MAINTENANCE_END_ISO = '2026-12-02T21:00:00+07:00'
+// 22:00:00 (10h00 tối) ngày 02/12/2026 theo múi giờ Việt Nam (UTC+7)
+export const MAINTENANCE_END_ISO = '2026-12-02T22:00:00+07:00'
 export const MAINTENANCE_END_MS = new Date(MAINTENANCE_END_ISO).getTime()
 
 export function formatCountdownParts(remainingMs: number) {
@@ -167,7 +167,7 @@ export default function MaintenanceCurtain() {
           </h1>
           <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
             Hệ thống tạm ngưng để hoàn thiện cập nhật mới. Dự kiến sẽ mở lại vào lúc{' '}
-            <span className="font-bold text-sky-300">21:00 (9h00 tối) hôm nay, 02/12/2026</span>.
+            <span className="font-bold text-sky-300">22:00 (10h00 tối) hôm nay, 02/12/2026</span>.
           </p>
         </div>
 

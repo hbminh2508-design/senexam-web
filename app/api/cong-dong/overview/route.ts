@@ -30,13 +30,13 @@ export async function GET(request: Request) {
 
     const { data: profile } = await db
       .from('profiles')
-      .select('id, full_name, class_name, avatar_url, role')
+      .select('id, full_name, grade, avatar_url, role')
       .eq('id', user.id)
       .maybeSingle()
 
     const { data: myExchanges } = await db
       .from('community_shirt_exchanges')
-      .select('id, current_size, desired_size, status, is_hidden, created_at, completed_at')
+      .select('id, full_name, class_name, current_size, desired_size, status, is_hidden, created_at, completed_at')
       .eq('user_id', user.id)
       .order('created_at', { ascending: false })
 
@@ -50,14 +50,24 @@ export async function GET(request: Request) {
       .eq('is_read', false)
 
     const isAdmin = profile?.role === 'admin' || profile?.role === 'collab'
+    const fallbackFullName =
+      profile?.full_name ||
+      myExchanges?.[0]?.full_name ||
+      (user as any)?.user_metadata?.full_name ||
+      'Sinh viên FEP&N'
+    const fallbackClassName =
+      myExchanges?.[0]?.class_name ||
+      (user as any)?.user_metadata?.class_name ||
+      profile?.grade ||
+      ''
 
     return NextResponse.json({
       success: true,
       modules,
       account: {
         id: user.id,
-        fullName: profile?.full_name || 'Sinh viên FEP&N',
-        className: profile?.class_name || '',
+        fullName: fallbackFullName,
+        className: fallbackClassName,
         avatarUrl: profile?.avatar_url || '',
         isAdmin,
         activeWish,
