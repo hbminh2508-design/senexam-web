@@ -17,8 +17,8 @@ test('MaintenanceCurtain: targets 22:00 (10h00 tối) on 2026-12-02 UTC+7 and is
     'MaintenanceCurtain phải tự động ẩn khi hết thời gian đếm ngược hoặc ở trang đăng nhập'
   )
   assert.ok(
-    curtainSrc.includes("profileRole === 'admin'") && curtainSrc.includes('isPreviewing'),
-    'MaintenanceCurtain phải cho phép tài khoản Admin xem trước trang'
+    curtainSrc.includes('MAINTENANCE_ENABLED = false'),
+    'MaintenanceCurtain phải tắt sau khi kết thúc bảo trì để không treo người dùng'
   )
 
   const layoutSrc = fs.readFileSync(

@@ -6,7 +6,8 @@ import { usePathname } from 'next/navigation'
 import { Wrench, Clock, Sparkles, Eye, ShieldCheck } from 'lucide-react'
 import { supabase } from '@/lib/supabaseClient'
 
-// 22:00:00 (10h00 tối) ngày 02/12/2026 theo múi giờ Việt Nam (UTC+7)
+// Đã kết thúc thời gian bảo trì (22:00 ngày 02/12/2026) — tắt màn bảo trì để mở toàn hệ thống ngay lập tức
+export const MAINTENANCE_ENABLED = false
 export const MAINTENANCE_END_ISO = '2026-12-02T22:00:00+07:00'
 export const MAINTENANCE_END_MS = new Date(MAINTENANCE_END_ISO).getTime()
 
@@ -32,7 +33,7 @@ export default function MaintenanceCurtain() {
   const [isAdmin, setIsAdmin] = useState(false)
   const [isPreviewing, setIsPreviewing] = useState(true)
 
-  const isMaintenanceActive = remainingMs > 0
+  const isMaintenanceActive = MAINTENANCE_ENABLED && remainingMs > 0
   const isAuthRoute = Boolean(
     pathname === '/login' ||
     pathname?.startsWith('/new-login') ||
