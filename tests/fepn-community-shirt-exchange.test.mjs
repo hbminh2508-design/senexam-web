@@ -156,7 +156,15 @@ test('FEP&N Community [4]: Bảo mật API, RLS, tách bảng liên hệ, phân 
   assert.ok(!supabaseAdminFile.includes('25024009@vnu.edu.vn'), 'Tuyệt đối không cấp quyền global admin cho 25024009@vnu.edu.vn')
 
   const headerFile = fs.readFileSync(path.join(process.cwd(), 'components/cong-dong/CommunityHeader.tsx'), 'utf8')
-  assert.ok(!headerFile.includes('FEP&N') && headerFile.includes('FEPN'), 'Nhãn cộng đồng phải là FEPN, không dùng FEP&N')
+  const shirtExchangePage = fs.readFileSync(path.join(process.cwd(), 'app/cong-dong/trao-doi-size-ao/page.tsx'), 'utf8')
+  const overviewApi = fs.readFileSync(path.join(process.cwd(), 'app/api/cong-dong/overview/route.ts'), 'utf8')
+  assert.ok(
+    !headerFile.includes('FEP&N') &&
+      !shirtExchangePage.includes('FEP&N') &&
+      !overviewApi.includes('FEP&N') &&
+      headerFile.includes('FEPN'),
+    'Nhãn cộng đồng phải là FEPN, không dùng FEP&N'
+  )
 
   const onePostSql = fs.readFileSync(path.join(process.cwd(), 'migrations/018_fepn_community_one_post_per_account.sql'), 'utf8')
   assert.ok(onePostSql.includes('enforce_single_shirt_exchange_per_user'), 'Migration 018 phải giới hạn 1 tài khoản chỉ đăng 1 lần')

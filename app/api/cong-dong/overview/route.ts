@@ -57,7 +57,7 @@ export async function GET(request: Request) {
       profile?.full_name ||
       myExchanges?.[0]?.full_name ||
       (user as any)?.user_metadata?.full_name ||
-      'Sinh viên FEP&N'
+      'Sinh viên FEPN'
     const fallbackClassName =
       myExchanges?.[0]?.class_name ||
       (user as any)?.user_metadata?.class_name ||

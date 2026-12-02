@@ -305,7 +305,7 @@ export default function ShirtExchangePage() {
       <CommunityHeader
         account={account}
         title="TRAO ĐỔI SIZE ÁO"
-        subtitle="Cộng đồng FEP&N • Tự động ghép cặp phù hợp"
+        subtitle="Cộng đồng FEPN • Tự động ghép cặp phù hợp"
       />
 
       {/* Toast */}
