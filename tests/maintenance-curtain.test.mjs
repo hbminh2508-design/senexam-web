@@ -13,8 +13,12 @@ test('MaintenanceCurtain: targets 21:00 (9h00 tối) on 2026-12-02 UTC+7 and is 
     'MaintenanceCurtain phải đặt mốc mở lại là 2026-12-02T21:00:00+07:00'
   )
   assert.ok(
-    curtainSrc.includes('if (!isMaintenanceActive) return null'),
-    'MaintenanceCurtain phải tự động ẩn khi hết thời gian đếm ngược'
+    curtainSrc.includes('if (!isMaintenanceActive || isAuthRoute) return null'),
+    'MaintenanceCurtain phải tự động ẩn khi hết thời gian đếm ngược hoặc ở trang đăng nhập'
+  )
+  assert.ok(
+    curtainSrc.includes("profileRole === 'admin'") && curtainSrc.includes('isPreviewing'),
+    'MaintenanceCurtain phải cho phép tài khoản Admin xem trước trang'
   )
 
   const layoutSrc = fs.readFileSync(
