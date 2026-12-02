@@ -1416,7 +1416,7 @@ export default function FepnAdminDashboardPage() {
                   </span>
                 </div>
                 <p className="hidden sm:block text-[11px] text-slate-500 font-medium">
-                  Khoa Vật lý kỹ thuật & Công nghệ Nano - UET VNU
+                  Đây là website do sinh viên tạo ra, không đại diện cho bất kỳ cá nhân hay tập thể nào của Khoa VLKT&CNNN, Trường Đại học Công nghệ
                 </p>
               </div>
             </Link>
