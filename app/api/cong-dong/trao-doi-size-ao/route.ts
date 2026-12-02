@@ -70,6 +70,7 @@ export async function GET(request: Request) {
         .from('community_shirt_exchanges')
         .select('id', { count: 'exact', head: true })
         .eq('user_id', user.id)
+        .in('status', ['active', 'completed'])
       hasPostedBefore = Boolean(myTotalCount && myTotalCount > 0)
     }
 
@@ -136,15 +137,16 @@ export async function POST(request: Request) {
     const { fullName, className, phoneNumber, currentSize, desiredSize, note } = validation.data
     const db: any = getSupabaseAdmin()
 
-    // Giới hạn mỗi tài khoản chỉ được đăng tin đổi áo một lần duy nhất trên toàn hệ thống
+    // Giới hạn mỗi tài khoản chỉ có 1 tin đang hoạt động hoặc đã hoàn thành (nếu đã hủy tin trước thì được đăng lại)
     const { count: existingPostCount } = await db
       .from('community_shirt_exchanges')
       .select('id', { count: 'exact', head: true })
       .eq('user_id', user.id)
+      .in('status', ['active', 'completed'])
 
     if (existingPostCount && existingPostCount > 0) {
       return NextResponse.json(
-        { error: 'Mỗi tài khoản chỉ được đăng tin đổi áo một lần duy nhất trên hệ thống.' },
+        { error: 'Bạn đã có nguyện vọng đang hoạt động hoặc đã hoàn thành trao đổi trên hệ thống.' },
         { status: 409 }
       )
     }
@@ -163,7 +165,7 @@ export async function POST(request: Request) {
     if (rpcErr || !rpcRes?.success) {
       const msg = rpcRes?.error || rpcErr?.message || 'Không thể đăng nguyện vọng đổi áo.'
       const status =
-        msg.includes('đang hoạt động') || msg.includes('một lần duy nhất') ? 409 : 400
+        msg.includes('đang hoạt động') || msg.includes('một lần duy nhất') || msg.includes('hoàn thành') ? 409 : 400
       return NextResponse.json({ error: msg }, { status })
     }
 

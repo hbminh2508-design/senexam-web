@@ -53,7 +53,7 @@ export default function CommunityHeader({
         <div className="flex items-center gap-3 min-w-0">
           <Link href="/cong-dong" className="flex items-center gap-3 group min-w-0">
             <div className="relative h-10 w-10 sm:h-11 sm:w-11 shrink-0 overflow-hidden rounded-2xl border border-sky-500/20 bg-white p-0.5 shadow-sm group-hover:scale-105 transition">
-              <Image src="/fepn-logo.png" alt="FEPN Logo" fill className="object-contain" priority />
+              <Image src="/cong-dong-fepn-logo.png" alt="Cộng đồng FEPN Logo" fill className="object-contain" priority />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
