@@ -364,6 +364,8 @@ export function middleware(request: NextRequest) {
       '/sengraph',
       '/nopquylop',
       '/cong-dong',
+      '/dhqghn-dashboard',
+      '/university-exams',
       '/privacy',
       '/terms',
     ]
