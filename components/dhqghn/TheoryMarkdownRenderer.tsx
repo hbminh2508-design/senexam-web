@@ -47,9 +47,11 @@ const FONT_SIZE_CLASSES = {
 export default function TheoryMarkdownRenderer({
   content,
   fontScale = 'base',
+  onOpenLegalCite,
 }: {
   content: string
   fontScale?: 'sm' | 'base' | 'lg' | 'xl'
+  onOpenLegalCite?: (citeKey: string) => void
 }) {
   const safeContent = useMemo(() => String(content || ''), [content])
 
@@ -127,6 +129,19 @@ export default function TheoryMarkdownRenderer({
             />
           ),
           a: ({ href, children }) => {
+            if (href && href.startsWith('#law:')) {
+              const citeKey = href.slice(5)
+              return (
+                <button
+                  type="button"
+                  onClick={() => onOpenLegalCite?.(citeKey)}
+                  className="inline-flex items-center gap-1 rounded border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-xs font-medium text-sky-700 transition hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-300 dark:hover:bg-sky-900/60"
+                  title={`Xem căn cứ pháp luật: ${citeKey}`}
+                >
+                  {children}
+                </button>
+              )
+            }
             const safeHref =
               href && (href.startsWith('/') || href.startsWith('https://') || href.startsWith('http://'))
                 ? href

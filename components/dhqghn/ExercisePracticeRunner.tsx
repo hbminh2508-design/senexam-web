@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { dhqghnFetch } from './dhqghnClient'
 import TheoryMarkdownRenderer from './TheoryMarkdownRenderer'
+import LegalArticleDrawer from './LegalArticleDrawer'
 
 export default function ExercisePracticeRunner({
   subjectSlug,
@@ -28,14 +29,16 @@ export default function ExercisePracticeRunner({
   const [error, setError] = useState<string | null>(null)
 
   // Session Config
-  const [mode, setMode] = useState<'random' | 'unit' | 'tag' | 'wrong' | 'bookmarked'>(
-    initialLessonSlug ? 'unit' : 'random'
-  )
+  const [mode, setMode] = useState<
+    'random' | 'unit' | 'tag' | 'wrong' | 'bookmarked' | 'srs' | 'untested' | 'weak' | 'trap' | 'legal'
+  >(initialLessonSlug ? 'unit' : 'random')
   const [unitId, setUnitId] = useState('')
   const [setId, setSetId] = useState('')
   const [tag, setTag] = useState('')
   const [difficulty, setDifficulty] = useState('')
   const [limit, setLimit] = useState(20)
+  const [shuffleOptions, setShuffleOptions] = useState(false)
+  const [activeCiteKey, setActiveCiteKey] = useState<string | null>(null)
 
   // Active Practice Session
   const [questions, setQuestions] = useState<any[]>([])
@@ -84,6 +87,7 @@ export default function ExercisePracticeRunner({
           tag: activeMode === 'tag' ? tag : '',
           difficulty,
           limit,
+          shuffleOptions,
         }),
       })
       const d = await res.json().catch(() => ({}))
@@ -163,7 +167,7 @@ export default function ExercisePracticeRunner({
       if (!feedback && ['1', '2', '3', '4'].includes(e.key)) {
         const idx = Number(e.key) - 1
         if (opts[idx] && ['single_choice', 'true_false'].includes(currentQuestion.question_type)) {
-          setSelectedSingle(opts[idx].option_key)
+          setSelectedSingle(opts[idx].id || opts[idx].option_key)
         }
       } else if (e.key === 'Enter' && !feedback) {
         handleSubmitAnswer()
@@ -274,6 +278,11 @@ export default function ExercisePracticeRunner({
               { id: 'tag', label: 'Theo chủ đề' },
               { id: 'wrong', label: `Câu sai (${meta.wrongCount || 0})` },
               { id: 'bookmarked', label: `Đã lưu (${meta.bookmarkedCount || 0})` },
+              { id: 'srs', label: `Ôn SRS đến hạn (${meta.srsDueCount || 0})` },
+              { id: 'untested', label: `Chưa làm (${meta.untestedCount || 0})` },
+              { id: 'weak', label: 'Phần yếu' },
+              { id: 'trap', label: `Câu dễ bẫy (${meta.trapCount || 0})` },
+              { id: 'legal', label: `Căn cứ luật (${meta.legalCount || 0})` },
             ].map((m) => (
               <button
                 key={m.id}
@@ -379,6 +388,16 @@ export default function ExercisePracticeRunner({
             </div>
           </div>
 
+          <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={shuffleOptions}
+              onChange={(e) => setShuffleOptions(e.target.checked)}
+              className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+            />
+            <span>Đảo thứ tự phương án A/B/C/D (chấm theo nội dung phương án gốc)</span>
+          </label>
+
           <button
             type="button"
             disabled={starting}
@@ -441,7 +460,11 @@ export default function ExercisePracticeRunner({
             </div>
 
             {/* Stem */}
-            <TheoryMarkdownRenderer content={currentQuestion.stem_md} fontScale="base" />
+            <TheoryMarkdownRenderer
+              content={currentQuestion.stem_md}
+              fontScale="base"
+              onOpenLegalCite={(key) => setActiveCiteKey(key)}
+            />
 
             {currentQuestion.image_url && (
               <img
@@ -457,19 +480,23 @@ export default function ExercisePracticeRunner({
               currentQuestion.question_type === 'true_false') && (
               <div className="space-y-2.5">
                 {(currentQuestion.options || []).map((opt: any) => {
-                  const selected = selectedSingle === opt.option_key
+                  const optToken = opt.id || opt.option_key
+                  const selected = selectedSingle === optToken || selectedSingle === opt.option_key
+                  const correctOptionIds = Array.isArray(feedback?.correctOptionIds) ? feedback.correctOptionIds : []
                   const correctArr = Array.isArray(feedback?.correctAnswer)
                     ? feedback.correctAnswer
                     : [feedback?.correctAnswer]
-                  const isOptCorrect = feedback && correctArr.includes(opt.option_key)
-                  const isOptWrong = feedback && selected && !feedback.isCorrect
+                  const isOptCorrect =
+                    Boolean(feedback) &&
+                    ((opt.id && correctOptionIds.includes(opt.id)) || correctArr.includes(opt.option_key))
+                  const isOptWrong = Boolean(feedback) && selected && !feedback.isCorrect
 
                   return (
                     <button
                       key={opt.id || opt.option_key}
                       type="button"
                       disabled={Boolean(feedback)}
-                      onClick={() => setSelectedSingle(opt.option_key)}
+                      onClick={() => setSelectedSingle(optToken)}
                       className={`w-full flex items-start gap-3 rounded-xl border p-3.5 text-left text-sm transition-colors ${
                         isOptCorrect
                           ? 'border-emerald-500 bg-emerald-50/80 dark:bg-emerald-950/30'
@@ -579,7 +606,27 @@ export default function ExercisePracticeRunner({
                     {feedback.explanationMd && (
                       <div className="text-xs text-slate-700 dark:text-slate-200 pt-1">
                         <strong>Giải thích:</strong>
-                        <TheoryMarkdownRenderer content={feedback.explanationMd} fontScale="sm" />
+                        <TheoryMarkdownRenderer
+                          content={feedback.explanationMd}
+                          fontScale="sm"
+                          onOpenLegalCite={(key) => setActiveCiteKey(key)}
+                        />
+                      </div>
+                    )}
+
+                    {Array.isArray(feedback.legalArticles) && feedback.legalArticles.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                        <span className="text-[11px] font-semibold text-sky-700 dark:text-sky-300">Căn cứ luật:</span>
+                        {feedback.legalArticles.map((art: any) => (
+                          <button
+                            key={art.cite_key}
+                            type="button"
+                            onClick={() => setActiveCiteKey(art.cite_key)}
+                            className="rounded border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-700 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-300"
+                          >
+                            {art.article_number}
+                          </button>
+                        ))}
                       </div>
                     )}
 
@@ -626,6 +673,8 @@ export default function ExercisePracticeRunner({
           </div>
         </div>
       )}
+
+      <LegalArticleDrawer citeKey={activeCiteKey} onClose={() => setActiveCiteKey(null)} />
     </div>
   )
 }

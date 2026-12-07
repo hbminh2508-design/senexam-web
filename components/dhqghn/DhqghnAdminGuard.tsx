@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { ShieldAlert, LayoutDashboard, Layers, BookOpen, CheckSquare, FileCheck2, Users, Settings } from 'lucide-react'
+import { ShieldAlert, LayoutDashboard, Layers, BookOpen, CheckSquare, FileCheck2, Users, Settings, Scale, Grid3X3 } from 'lucide-react'
 import { dhqghnFetch, type DhqghnActorClient } from './dhqghnClient'
 import { hasMinRole, type VnuRole } from '@/lib/dhqghnUtils'
 
@@ -13,6 +13,8 @@ const ADMIN_TABS = [
   { label: 'Lý thuyết', href: '/dhqghn-dashboard/admin/theory', icon: BookOpen },
   { label: 'Câu hỏi', href: '/dhqghn-dashboard/admin/exercise', icon: CheckSquare },
   { label: 'Đề kiểm tra', href: '/dhqghn-dashboard/admin/test', icon: FileCheck2 },
+  { label: 'Văn bản pháp luật', href: '/dhqghn-dashboard/admin/legal-documents', icon: Scale },
+  { label: 'Ma trận bao phủ', href: '/dhqghn-dashboard/admin/coverage', icon: Grid3X3 },
   { label: 'Phân quyền', href: '/dhqghn-dashboard/admin/users', icon: Users, minRole: 'super_admin' as VnuRole },
   { label: 'Cài đặt', href: '/dhqghn-dashboard/admin/settings', icon: Settings, minRole: 'super_admin' as VnuRole },
 ]

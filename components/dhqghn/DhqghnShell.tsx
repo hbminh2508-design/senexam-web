@@ -27,6 +27,7 @@ import {
 } from 'lucide-react'
 import { supabase } from '@/lib/supabaseClient'
 import { dhqghnFetch, type DhqghnActorClient } from './dhqghnClient'
+import PldcLegacyImporter from './PldcLegacyImporter'
 export type { DhqghnActorClient }
 
 interface NavItem {
@@ -437,7 +438,10 @@ export default function DhqghnShell({ children }: { children: React.ReactNode })
 
         {/* Main Content */}
         <main className="flex-1 min-w-0 flex flex-col">
-          <div className="flex-1 p-4 sm:p-6 lg:p-8">{children}</div>
+          <div className="flex-1 p-4 sm:p-6 lg:p-8">
+            <PldcLegacyImporter actor={actor} />
+            {children}
+          </div>
           <footer className="border-t border-slate-200 dark:border-slate-800 bg-white/70 dark:bg-slate-900/70 px-4 py-3 text-center text-[11px] text-slate-500 dark:text-slate-400">
             Tài liệu ĐHQGHN • Powered by SenExam. Đây là cổng học liệu do sinh viên phát triển, không đại diện hay thay thế hệ thống chính thức của ĐHQGHN.
           </footer>

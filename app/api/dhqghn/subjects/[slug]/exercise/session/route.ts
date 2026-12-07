@@ -19,6 +19,7 @@ export async function POST(
       tag = '',
       difficulty = '',
       limit = 20,
+      shuffleOptions = false,
     } = body || {}
 
     const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 100)
@@ -39,14 +40,14 @@ export async function POST(
 
     let filterQuestionIds: string[] | null = null
 
-    if (mode === 'wrong' || mode === 'bookmarked') {
+    if (mode === 'wrong' || mode === 'bookmarked' || mode === 'srs' || mode === 'untested' || mode === 'weak') {
       if (!actor) {
         return NextResponse.json(
-          { error: 'Vui lòng đăng nhập để luyện tập câu đã làm sai hoặc đã đánh dấu.' },
+          { error: 'Vui lòng đăng nhập để sử dụng chế độ ôn tập cá nhân hóa.' },
           { status: 401 }
         )
       }
-      if (mode === 'wrong') {
+      if (mode === 'wrong' || mode === 'weak') {
         const { data: wrongRows } = await db
           .from('vnu_user_attempts')
           .select('question_id')
@@ -54,7 +55,7 @@ export async function POST(
           .eq('subject_id', subject.id)
           .eq('is_correct', false)
         filterQuestionIds = Array.from(new Set((wrongRows || []).map((r: any) => r.question_id)))
-      } else {
+      } else if (mode === 'bookmarked') {
         const { data: bmRows } = await db
           .from('vnu_user_bookmarks')
           .select('item_id')
@@ -62,10 +63,45 @@ export async function POST(
           .eq('subject_id', subject.id)
           .eq('item_type', 'question')
         filterQuestionIds = (bmRows || []).map((r: any) => r.item_id)
+      } else if (mode === 'srs') {
+        const { data: dueRows } = await db
+          .from('vnu_review_queue')
+          .select('question_id')
+          .eq('user_id', actor.id)
+          .eq('subject_id', subject.id)
+          .lte('next_review_at', new Date().toISOString())
+        filterQuestionIds = (dueRows || []).map((r: any) => r.question_id)
+      } else if (mode === 'untested') {
+        const [{ data: allQs }, { data: attempted }] = await Promise.all([
+          db.from('vnu_questions').select('id').eq('subject_id', subject.id).eq('status', 'published').is('deleted_at', null),
+          db.from('vnu_user_attempts').select('question_id').eq('user_id', actor.id).eq('subject_id', subject.id),
+        ])
+        const doneSet = new Set((attempted || []).map((a: any) => a.question_id))
+        filterQuestionIds = (allQs || []).map((q: any) => q.id).filter((id: string) => !doneSet.has(id))
       }
       if (filterQuestionIds && filterQuestionIds.length === 0) {
         return NextResponse.json({ success: true, questions: [], bookmarkedIds: [] })
       }
+    } else if (mode === 'trap') {
+      const { data: trapKus } = await db
+        .from('vnu_knowledge_units')
+        .select('id')
+        .eq('subject_id', subject.id)
+        .eq('is_trap_prone', true)
+      const kuIds = (trapKus || []).map((k: any) => k.id)
+      if (kuIds.length > 0) {
+        const { data: qm } = await db
+          .from('vnu_question_knowledge_mappings')
+          .select('question_id')
+          .in('knowledge_unit_id', kuIds)
+        filterQuestionIds = Array.from(new Set((qm || []).map((r: any) => r.question_id)))
+      }
+    } else if (mode === 'legal') {
+      const { data: legalRefs } = await db
+        .from('vnu_legal_references')
+        .select('question_id')
+        .not('question_id', 'is', null)
+      filterQuestionIds = Array.from(new Set((legalRefs || []).map((r: any) => r.question_id).filter(Boolean)))
     } else if (setId) {
       const { data: setItems } = await db
         .from('vnu_exercise_set_items')
@@ -128,9 +164,11 @@ export async function POST(
       bookmarkedIds = (bm || []).map((r: any) => r.item_id)
     }
 
-    const sanitizedQuestions = selected.map((q: any) =>
-      stripQuestionAnswersForStudent(q, optionsByQuestion[q.id] || [])
-    )
+    const sanitizedQuestions = selected.map((q: any) => {
+      const opts = optionsByQuestion[q.id] || []
+      const finalOpts = shuffleOptions ? [...opts].sort(() => Math.random() - 0.5) : opts
+      return stripQuestionAnswersForStudent(q, finalOpts)
+    })
 
     return NextResponse.json({
       success: true,

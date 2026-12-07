@@ -12,6 +12,8 @@ function TheoryEditorWorkspace({ actorRole }: { actorRole: VnuRole }) {
   const [units, setUnits] = useState<any[]>([])
   const [articles, setArticles] = useState<any[]>([])
   const [sources, setSources] = useState<any[]>([])
+  const [legalArticles, setLegalArticles] = useState<any[]>([])
+  const [selectedCiteKey, setSelectedCiteKey] = useState('')
   const [selectedSubjectId, setSelectedSubjectId] = useState('')
   const [editingId, setEditingId] = useState<string | null>(null)
   const [previewMode, setPreviewMode] = useState(false)
@@ -34,10 +36,11 @@ function TheoryEditorWorkspace({ actorRole }: { actorRole: VnuRole }) {
   const [sourceUrl, setSourceUrl] = useState('')
 
   const loadData = async () => {
-    const [subRes, artRes, srcRes] = await Promise.all([
+    const [subRes, artRes, srcRes, legalRes] = await Promise.all([
       dhqghnFetch('/api/dhqghn/admin/subjects').then((r) => r.json()),
       dhqghnFetch('/api/dhqghn/admin/theory').then((r) => r.json()),
       dhqghnFetch('/api/dhqghn/admin/sources').then((r) => r.json()),
+      dhqghnFetch('/api/dhqghn/admin/legal').then((r) => r.json()),
     ])
     if (subRes.success) {
       setSubjects(subRes.subjects || [])
@@ -48,6 +51,7 @@ function TheoryEditorWorkspace({ actorRole }: { actorRole: VnuRole }) {
     }
     if (artRes.success) setArticles(artRes.articles || [])
     if (srcRes.success) setSources(srcRes.sources || [])
+    if (legalRes.success) setLegalArticles(legalRes.articles || [])
   }
 
   useEffect(() => {
@@ -351,6 +355,34 @@ function TheoryEditorWorkspace({ actorRole }: { actorRole: VnuRole }) {
             <button type="button" onClick={() => insertSnippet('| Khái niệm A | Khái niệm B |\n| --- | --- |\n| Đặc điểm 1 | Đặc điểm 2 |')} className="rounded px-2 py-1 hover:bg-white dark:hover:bg-slate-700">Bảng so sánh</button>
             <button type="button" onClick={() => insertSnippet('$$\\text{Công thức: } E = mc^2$$')} className="rounded px-2 py-1 hover:bg-white dark:hover:bg-slate-700">Công thức LaTeX</button>
             <button type="button" onClick={() => insertSnippet('> **Lưu ý trọng tâm:** Nội dung cần chú ý...')} className="rounded px-2 py-1 hover:bg-white dark:hover:bg-slate-700">Khung lưu ý</button>
+            {legalArticles.length > 0 && (
+              <div className="inline-flex items-center gap-1 rounded border border-sky-200 dark:border-sky-800 bg-white dark:bg-slate-900 px-1.5 py-0.5">
+                <select
+                  value={selectedCiteKey}
+                  onChange={(e) => setSelectedCiteKey(e.target.value)}
+                  className="bg-transparent text-[11px] max-w-[170px] focus:outline-none"
+                >
+                  <option value="">-- Chọn điều luật --</option>
+                  {legalArticles.map((art: any) => (
+                    <option key={art.cite_key} value={art.cite_key}>
+                      {art.article_number} ({art.cite_key})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const art = legalArticles.find((a: any) => a.cite_key === selectedCiteKey)
+                    if (art) {
+                      insertSnippet(`[${art.article_number}](#law:${art.cite_key})`)
+                    }
+                  }}
+                  className="rounded bg-sky-600 px-2 py-0.5 text-[11px] font-semibold text-white"
+                >
+                  Chèn căn cứ
+                </button>
+              </div>
+            )}
             <label className="inline-flex cursor-pointer items-center gap-1 rounded px-2 py-1 hover:bg-white dark:hover:bg-slate-700 text-blue-600 font-semibold">
               <Upload className="h-3.5 w-3.5" />
               <span>{uploading ? 'Đang tải...' : 'Tải ảnh/PDF'}</span>

@@ -60,8 +60,24 @@ export async function GET(
 
     let wrongCount = 0
     let bookmarkedCount = 0
+    let srsDueCount = 0
+    let untestedCount = 0
+
+    const [{ count: trapCount }, { count: legalCount }] = await Promise.all([
+      db
+        .from('vnu_knowledge_units')
+        .select('id', { count: 'exact', head: true })
+        .eq('subject_id', subject.id)
+        .eq('is_trap_prone', true)
+        .is('deleted_at', null),
+      db
+        .from('vnu_legal_references')
+        .select('question_id', { count: 'exact', head: true })
+        .not('question_id', 'is', null),
+    ])
+
     if (actor) {
-      const [{ data: wrongRows }, { count: bmCount }] = await Promise.all([
+      const [{ data: wrongRows }, { count: bmCount }, { count: dueCnt }, { data: attemptedRows }] = await Promise.all([
         db
           .from('vnu_user_attempts')
           .select('question_id')
@@ -74,9 +90,23 @@ export async function GET(
           .eq('user_id', actor.id)
           .eq('subject_id', subject.id)
           .eq('item_type', 'question'),
+        db
+          .from('vnu_review_queue')
+          .select('id', { count: 'exact', head: true })
+          .eq('user_id', actor.id)
+          .eq('subject_id', subject.id)
+          .lte('next_review_at', new Date().toISOString()),
+        db
+          .from('vnu_user_attempts')
+          .select('question_id')
+          .eq('user_id', actor.id)
+          .eq('subject_id', subject.id),
       ])
       wrongCount = new Set((wrongRows || []).map((w: any) => w.question_id)).size
       bookmarkedCount = bmCount || 0
+      srsDueCount = dueCnt || 0
+      const attemptedSet = new Set((attemptedRows || []).map((a: any) => a.question_id))
+      untestedCount = (questions || []).filter((q: any) => !attemptedSet.has(q.id)).length
     }
 
     return NextResponse.json({
@@ -92,6 +122,10 @@ export async function GET(
       difficultyCounts,
       wrongCount,
       bookmarkedCount,
+      srsDueCount,
+      untestedCount,
+      trapCount: trapCount || 0,
+      legalCount: legalCount || 0,
     })
   } catch (err: any) {
     return NextResponse.json({ error: err?.message || 'Lỗi tải ngân hàng câu hỏi' }, { status: 500 })

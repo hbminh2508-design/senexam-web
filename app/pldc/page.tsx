@@ -1,14 +1,27 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabaseClient'
 
 export default function StudyLawPage() {
+  const router = useRouter()
+  const [legacyMode, setLegacyMode] = useState(false)
   const [html, setHtml] = useState('')
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('legacy') === '1') {
+      setLegacyMode(true)
+      return
+    }
+    router.replace('/dhqghn-dashboard/theory/pldc')
+  }, [router])
+
+  useEffect(() => {
+    if (!legacyMode) return
     const controller = new AbortController()
 
     async function load() {
@@ -41,7 +54,18 @@ export default function StudyLawPage() {
 
     void load()
     return () => controller.abort()
-  }, [attempt])
+  }, [attempt, legacyMode])
+
+  if (!legacyMode) {
+    return (
+      <main style={{ margin: '2rem auto', maxWidth: '44rem', padding: '1rem' }}>
+        <h1>Đang chuyển hướng sang ĐHQGHN Dashboard…</h1>
+        <p role="status">
+          Học phần Nhà nước và Pháp luật đại cương đã được tích hợp vào ĐHQGHN Dashboard.
+        </p>
+      </main>
+    )
+  }
 
   if (html) {
     return (

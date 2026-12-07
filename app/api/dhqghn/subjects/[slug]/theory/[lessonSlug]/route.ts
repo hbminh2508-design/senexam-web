@@ -110,6 +110,55 @@ export async function GET(
       isBookmarked = Boolean(bm)
     }
 
+    const [{ data: edHighlights }, { data: tkmRows }, { data: legalRefs }, { data: objRows }] =
+      await Promise.all([
+        db
+          .from('vnu_editorial_highlights')
+          .select('*')
+          .eq('theory_article_id', article.id)
+          .order('sort_order', { ascending: true }),
+        db
+          .from('vnu_theory_knowledge_mappings')
+          .select('knowledge_unit_id')
+          .eq('theory_article_id', article.id),
+        db
+          .from('vnu_legal_references')
+          .select('legal_article_id, citation_label')
+          .eq('theory_article_id', article.id),
+        article.unit_id
+          ? db.from('vnu_learning_objectives').select('*').eq('unit_id', article.unit_id).order('sort_order', { ascending: true })
+          : Promise.resolve({ data: [] }),
+      ])
+
+    const kuIds = (tkmRows || []).map((r: any) => r.knowledge_unit_id)
+    const { data: kuRows } = kuIds.length
+      ? await db
+          .from('vnu_knowledge_units')
+          .select('id, slug, title, is_trap_prone, verification_status')
+          .in('id', kuIds)
+          .order('sort_order', { ascending: true })
+      : { data: [] }
+
+    const legalArticleIds = Array.from(new Set((legalRefs || []).map((r: any) => r.legal_article_id)))
+    const { data: legalArticles } = legalArticleIds.length
+      ? await db
+          .from('vnu_legal_articles')
+          .select('id, cite_key, article_number, article_title, study_explanation')
+          .in('id', legalArticleIds)
+      : { data: [] }
+
+    let masteryRows: any[] = []
+    if (actor && kuIds.length > 0) {
+      const { data: mast } = await db
+        .from('vnu_user_mastery')
+        .select('knowledge_unit_id, status, attempts_count, correct_count, mastery_score')
+        .eq('user_id', actor.id)
+        .in('knowledge_unit_id', kuIds)
+      masteryRows = mast || []
+    }
+    const masteryMap: Record<string, any> = {}
+    for (const m of masteryRows) masteryMap[m.knowledge_unit_id] = m
+
     return NextResponse.json({
       success: true,
       subject,
@@ -123,6 +172,13 @@ export async function GET(
       nextArticle,
       progress,
       highlights,
+      editorialHighlights: edHighlights || [],
+      knowledgeUnits: (kuRows || []).map((ku: any) => ({
+        ...ku,
+        mastery: masteryMap[ku.id] || null,
+      })),
+      learningObjectives: objRows || [],
+      legalArticles: legalArticles || [],
       note,
       isBookmarked,
     })

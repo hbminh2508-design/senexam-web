@@ -19,5 +19,10 @@ export {
   computeQuestionHash,
   parseBulkQuestions,
   gradeExerciseAnswer,
+  gradeExerciseAnswerByOptionId,
+  SRS_INTERVALS_DAYS,
+  computeNextSrsSchedule,
+  computeKnowledgeMasteryStatus,
+  computeCoverageAlerts,
   stripQuestionAnswersForStudent,
 } from './dhqghnUtils.mjs'
