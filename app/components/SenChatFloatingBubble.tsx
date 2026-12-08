@@ -9,8 +9,19 @@ import { X, MessageCircle, Loader2 } from 'lucide-react'
 import { supabase } from '@/lib/supabaseClient'
 import { getLocalConversations } from '@/lib/senChatStorage'
 import { isAppLockConfigured } from '@/lib/senChatMobileSecurity'
-import SenChatQuickMessages from './SenChatQuickMessages'
 import type { ChatMessage } from './SenChatFloatingModal'
+
+const SenChatQuickMessages = dynamic(
+  () => import('./SenChatQuickMessages'),
+  {
+    loading: () => (
+      <div className="p-4 text-sm flex items-center gap-2">
+        <Loader2 className="h-4 w-4 animate-spin text-sky-500" /> Đang tải tin nhắn...
+      </div>
+    ),
+    ssr: false,
+  }
+)
 
 const SenChatFloatingModal = dynamic(
   () => import('./SenChatFloatingModal'),
@@ -145,7 +156,7 @@ export default function SenChatFloatingBubble() {
   const [disabledBySetting, setDisabledBySetting] = useState(false)
   const [isPageLoading, setIsPageLoading] = useState(false)
 
-  // Tu dong kiem tra va an SenAI khi bat ky trang nao dang loading
+  // Tự động kiểm tra và ẩn SenAI khi trang đang loading (event-driven từ ModernLoading, không quét MutationObserver toàn DOM)
   useEffect(() => {
     if (typeof window === 'undefined') return
 
@@ -153,8 +164,6 @@ export default function SenChatFloatingBubble() {
       const hasLoadingEl = Boolean(document.querySelector('[data-sen-loading="true"]'))
       setIsPageLoading(hasLoadingEl)
     }
-
-    checkDomLoading()
 
     const handleLoadingEvent = (e: Event) => {
       const customEvt = e as CustomEvent<{ isLoading?: boolean }>
@@ -166,15 +175,11 @@ export default function SenChatFloatingBubble() {
     }
 
     window.addEventListener('sen-loading-state', handleLoadingEvent)
-
-    const observer = new MutationObserver(() => {
-      checkDomLoading()
-    })
-    observer.observe(document.body, { childList: true, subtree: true })
+    const rafId = requestAnimationFrame(checkDomLoading)
 
     return () => {
+      cancelAnimationFrame(rafId)
       window.removeEventListener('sen-loading-state', handleLoadingEvent)
-      observer.disconnect()
     }
   }, [pathname])
 

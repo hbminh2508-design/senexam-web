@@ -113,6 +113,9 @@ export function startHistoryVault(userId: string) {
   let stopped = false
   let pending = false
   let running = false
+  let consecutiveFailures = 0
+  let authHalted = false
+  let vaultKeyMissing = false
   const cursorKey = senChatAccountKey('history-vault-cursor')
   const indexKey = senChatAccountKey('history-vault-index')
   if (!cursorKey || !indexKey) return () => {}
@@ -120,8 +123,25 @@ export function startHistoryVault(userId: string) {
   let index: Record<string, true> = {}
   try { index = JSON.parse(localStorage.getItem(indexKey) || '{}') } catch {}
   const current = () => !stopped && login === currentLogin && getSenChatAccount() === userId
-  let timer: ReturnType<typeof setTimeout>
+  const isVisible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden'
+  const isChatPath = () => {
+    if (typeof window === 'undefined' || !window.location?.pathname) return false
+    const p = window.location.pathname
+    return p === '/chat' || p === '/m/chat' || p.includes('/e2ee/')
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let pollTimer: ReturnType<typeof setTimeout> | undefined
   let completion: Promise<void> | undefined
+
+  function scheduleNextPoll() {
+    clearTimeout(pollTimer)
+    if (!current() || authHalted || vaultKeyMissing || !isVisible()) return
+    const baseMs = isChatPath() ? 10_000 : 60_000
+    const delayMs = consecutiveFailures > 0
+      ? Math.min(300_000, 10_000 * (2 ** Math.min(consecutiveFailures - 1, 5)))
+      : baseMs
+    pollTimer = setTimeout(() => schedule(), delayMs)
+  }
 
   async function sync() {
     if (!current()) return
@@ -131,7 +151,11 @@ export function startHistoryVault(userId: string) {
     completion = new Promise<void>((resolve) => { completed = resolve })
     try {
       const key = await getHistoryVaultKey(userId)
-      if (!key || !current()) return
+      if (!key || !current()) {
+        if (!key) vaultKeyMissing = true
+        return
+      }
+      vaultKeyMissing = false
       const groups = new Map<string, SenChatConversation>()
       let loadedGroups = false
       const changed = new Map<string, { conversation: SenChatConversation; messages: Map<string, SenChatMessage> }>()
@@ -196,8 +220,18 @@ export function startHistoryVault(userId: string) {
         }
       }
       await flush()
+      consecutiveFailures = 0
+      authHalted = false
       if (current()) window.dispatchEvent(new CustomEvent('sen-chat-history-status', { detail: 'Đã đồng bộ lịch sử' }))
     } catch (error) {
+      const status = typeof error === 'object' && error !== null && 'status' in error
+        ? Number((error as { status?: number }).status)
+        : undefined
+      if (status === 401 || status === 403) {
+        authHalted = true
+      } else {
+        consecutiveFailures = Math.min(consecutiveFailures + 1, 6)
+      }
       if (current()) {
         cursor = localStorage.getItem(cursorKey!) || '0'
         window.dispatchEvent(new CustomEvent('sen-chat-history-status', { detail: error instanceof Error ? error.message : 'Chưa đồng bộ được lịch sử.' }))
@@ -205,28 +239,46 @@ export function startHistoryVault(userId: string) {
     } finally {
       running = false
       completed()
-      if (pending) { pending = false; schedule() }
+      if (pending && !authHalted) { pending = false; schedule() }
+      else scheduleNextPoll()
     }
   }
   function schedule() {
-    if (!current()) return
+    if (!current() || authHalted || !isVisible()) return
     clearTimeout(timer)
     timer = setTimeout(() => void sync(), 120)
   }
+  const onHistoryChange = () => {
+    authHalted = false
+    vaultKeyMissing = false
+    consecutiveFailures = 0
+    schedule()
+  }
+  const onVisibilityOrOnline = () => {
+    if (!current() || !isVisible() || authHalted || vaultKeyMissing) return
+    schedule()
+  }
   flushers.set(userId, async () => {
+    authHalted = false
+    vaultKeyMissing = false
     if (running) await completion
     await sync()
   })
-  window.addEventListener('sen-chat-history-change', schedule)
-  window.addEventListener('online', schedule)
-  const poll = setInterval(schedule, 5000)
+  window.addEventListener('sen-chat-history-change', onHistoryChange)
+  window.addEventListener('online', onVisibilityOrOnline)
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisibilityOrOnline)
+  }
   schedule()
   return () => {
     stopped = true
-    clearInterval(poll)
+    clearTimeout(pollTimer)
     clearTimeout(timer)
-    window.removeEventListener('sen-chat-history-change', schedule)
-    window.removeEventListener('online', schedule)
+    window.removeEventListener('sen-chat-history-change', onHistoryChange)
+    window.removeEventListener('online', onVisibilityOrOnline)
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', onVisibilityOrOnline)
+    }
     flushers.delete(userId)
   }
 }

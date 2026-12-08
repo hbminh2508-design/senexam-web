@@ -4,19 +4,49 @@ import { useState, useEffect } from 'react'
 import { supabase } from '@/lib/supabaseClient'
 import { GraduationCap, Building2, MapPin, User, CheckCircle2, AlertCircle, Loader2, Phone } from 'lucide-react'
 
-export default function ProfileCompletionModal() {
-  const [isOpen, setIsOpen] = useState(false)
-  const [loading, setLoading] = useState(false)
-  const [currentUser, setCurrentUser] = useState<any>(null)
+type ProfileCompletionInitialData = {
+  full_name?: string | null
+  class_name?: string | null
+  school?: string | null
+  province?: string | null
+  phone_number?: string | null
+  phone?: string | null
+}
 
-  const [fullName, setFullName] = useState('')
-  const [phone, setPhone] = useState('')
-  const [className, setClassName] = useState('')
-  const [school, setSchool] = useState('')
-  const [province, setProvince] = useState('')
+interface ProfileCompletionModalProps {
+  userId?: string
+  initialProfile?: ProfileCompletionInitialData | null
+  onCompleted?: () => void
+}
+
+export default function ProfileCompletionModal({
+  userId: propUserId,
+  initialProfile,
+  onCompleted,
+}: ProfileCompletionModalProps = {}) {
+  const [isOpen, setIsOpen] = useState(Boolean(initialProfile))
+  const [loading, setLoading] = useState(false)
+  const [currentUserId, setCurrentUserId] = useState<string>(propUserId || '')
+
+  const [fullName, setFullName] = useState(initialProfile?.full_name || '')
+  const [phone, setPhone] = useState(initialProfile?.phone_number || initialProfile?.phone || '')
+  const [className, setClassName] = useState(initialProfile?.class_name || '')
+  const [school, setSchool] = useState(initialProfile?.school || '')
+  const [province, setProvince] = useState(initialProfile?.province || '')
   const [errorMsg, setErrorMsg] = useState('')
 
   useEffect(() => {
+    if (propUserId) setCurrentUserId(propUserId)
+    if (initialProfile) {
+      setFullName(initialProfile.full_name || '')
+      setPhone(initialProfile.phone_number || initialProfile.phone || '')
+      setClassName(initialProfile.class_name || '')
+      setSchool(initialProfile.school || '')
+      setProvince(initialProfile.province || '')
+      setIsOpen(true)
+      return
+    }
+
     let isMounted = true
 
     const checkProfile = async () => {
@@ -24,7 +54,7 @@ export default function ProfileCompletionModal() {
         const { data: { user } } = await supabase.auth.getUser()
         if (!user || !isMounted) return
 
-        setCurrentUser(user)
+        setCurrentUserId(user.id)
 
         const { data: profile } = await supabase
           .from('profiles')
@@ -51,11 +81,11 @@ export default function ProfileCompletionModal() {
     return () => {
       isMounted = false
     }
-  }, [])
+  }, [propUserId, initialProfile])
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!currentUser) return
+    if (!currentUserId) return
 
     if (!fullName.trim() || !phone.trim() || !className.trim() || !school.trim() || !province.trim()) {
       setErrorMsg('Vui lòng điền đầy đủ tất cả các trường thông tin (kèm số điện thoại).')
@@ -77,11 +107,12 @@ export default function ProfileCompletionModal() {
           province: province.trim(),
           updated_at: new Date().toISOString(),
         })
-        .eq('id', currentUser.id)
+        .eq('id', currentUserId)
 
       if (error) throw error
 
       setIsOpen(false)
+      onCompleted?.()
     } catch (err: any) {
       setErrorMsg(err.message || 'Không thể cập nhật hồ sơ.')
     } finally {

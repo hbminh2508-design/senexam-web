@@ -124,6 +124,18 @@ export default function SenChatRuntime() {
     let callsAgain = false
     let inboxAgain = false
     let realtimeReady = false
+    let callsFailures = 0
+    let inboxFailures = 0
+    let callsAuthHalted = false
+    let inboxAuthHalted = false
+    let callsNextAllowedAt = 0
+    let inboxNextAllowedAt = 0
+    let lastRealtimeSyncAt = 0
+    const getStatus = (error: unknown) => (
+      typeof error === 'object' && error !== null && 'status' in error
+        ? Number((error as { status?: number }).status)
+        : undefined
+    )
     const tabs = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('sen-chat-alerts:' + userId)
     type MessageNotice = { id: string; conversation: string }
     const notifyMessages = async (messages: MessageNotice[]) => {
@@ -135,10 +147,17 @@ export default function SenChatRuntime() {
     }
     if (tabs) tabs.onmessage = ({ data }: MessageEvent<MessageNotice[]>) => { void notifyMessages(data) }
 
-    const syncCalls = () => {
+    const syncCalls = (force = false) => {
+      if (stopped || (callsAuthHalted && !force)) return
+      const now = Date.now()
+      if (!force && now < callsNextAllowedAt) return
       if (callsPending) { callsAgain = true; return }
+      if (force) callsAuthHalted = false
       callsPending = (async () => {
         const { calls } = await chatRequest<{ calls: ChatCallInvitation[] }>('call-alerts')
+        callsFailures = 0
+        callsAuthHalted = false
+        callsNextAllowedAt = 0
         if (stopped) return
         const available = calls.filter((call) => call.state === 'ringing' && Date.parse(call.expiresAt) > Date.now() &&
           !handled.current.has(call.callId) && !isUserBlocked(call.callerId))
@@ -162,49 +181,128 @@ export default function SenChatRuntime() {
           })
           window.dispatchEvent(new CustomEvent('sen-chat-update', { detail: conversation.id }))
         }
-      })().catch(() => {}).finally(() => {
+      })().catch((error) => {
+        const status = getStatus(error)
+        if (status === 401 || status === 403) {
+          callsAuthHalted = true
+        } else {
+          callsFailures = Math.min(callsFailures + 1, 5)
+          const backoffMs = Math.min(120_000, 4_500 * (2 ** (callsFailures - 1)))
+          callsNextAllowedAt = Date.now() + backoffMs
+        }
+      }).finally(() => {
         callsPending = null
-        if (!stopped && callsAgain) { callsAgain = false; syncCalls() }
+        if (!stopped && callsAgain && !callsAuthHalted && Date.now() >= callsNextAllowedAt) {
+          callsAgain = false
+          syncCalls()
+        } else {
+          callsAgain = false
+        }
       })
     }
 
-    const syncInbox = () => {
+    const syncInbox = (force = false) => {
+      if (stopped || (inboxAuthHalted && !force)) return
+      const now = Date.now()
+      if (!force && now < inboxNextAllowedAt) return
       if (inboxPending) { inboxAgain = true; return }
+      if (force) inboxAuthHalted = false
       const read = () => pullChatInbox(userId, document.visibilityState === 'visible' ? activeConversation.current : null)
       inboxPending = (async () => {
         const messages = navigator.locks ? await navigator.locks.request('sen-chat-inbox:' + userId, read) : await read()
+        inboxFailures = 0
+        inboxAuthHalted = false
+        inboxNextAllowedAt = 0
         if (stopped || !messages.length) return
         tabs?.postMessage(messages)
         await notifyMessages(messages)
-      })().catch(() => {}).finally(() => {
+      })().catch((error) => {
+        const status = getStatus(error)
+        if (status === 401 || status === 403) {
+          inboxAuthHalted = true
+        } else {
+          inboxFailures = Math.min(inboxFailures + 1, 5)
+          const backoffMs = Math.min(120_000, 4_500 * (2 ** (inboxFailures - 1)))
+          inboxNextAllowedAt = Date.now() + backoffMs
+        }
+      }).finally(() => {
         inboxPending = null
-        if (!stopped && inboxAgain) { inboxAgain = false; syncInbox() }
+        if (!stopped && inboxAgain && !inboxAuthHalted && Date.now() >= inboxNextAllowedAt) {
+          inboxAgain = false
+          syncInbox()
+        } else {
+          inboxAgain = false
+        }
       })
     }
 
+    const sync = (force = false) => {
+      if (document.visibilityState === 'hidden' && !force) return
+      lastRealtimeSyncAt = Date.now()
+      syncCalls(force)
+      syncInbox(force)
+    }
+
     const channel = supabase.channel('sen-alerts:' + userId, { config: { private: true } })
-      .on('broadcast', { event: 'call-change' }, syncCalls)
-      .on('broadcast', { event: 'inbox-change' }, syncInbox)
+      .on('broadcast', { event: 'call-change' }, () => syncCalls(true))
+      .on('broadcast', { event: 'inbox-change' }, () => syncInbox(true))
       .subscribe((status) => {
         realtimeReady = status === 'SUBSCRIBED'
-        if (realtimeReady) { syncCalls(); syncInbox() }
+        if (realtimeReady && Date.now() - lastRealtimeSyncAt > 1500) {
+          sync()
+        }
       })
-    const sync = () => { syncCalls(); syncInbox() }
-    const fallback = setInterval(() => { if (!realtimeReady) sync() }, 4500)
-    const online = () => { sync(); void resumeChatOutbox(userId) }
-    const reconcile = setInterval(online, 30000)
-    window.addEventListener('focus', online)
+    const fallbackMs = isChat ? 4500 : 15000
+    const fallback = setInterval(() => {
+      if (!realtimeReady && document.visibilityState === 'visible') sync()
+    }, fallbackMs)
+    const online = () => {
+      if (document.visibilityState === 'hidden') return
+      sync()
+      void resumeChatOutbox(userId)
+    }
+    const reconcile = setInterval(online, isChat ? 30000 : 60000)
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastRealtimeSyncAt > 3000) {
+        online()
+      }
+    }
+    const onFocus = () => {
+      if (Date.now() - lastRealtimeSyncAt > 3000) online()
+    }
+    const onRefreshCalls = () => syncCalls(true)
+    window.addEventListener('focus', onFocus)
     window.addEventListener('online', online)
-    window.addEventListener('sen-chat-refresh-calls', syncCalls)
-    online()
+    window.addEventListener('sen-chat-refresh-calls', onRefreshCalls)
+    document.addEventListener('visibilitychange', onVisibility)
+
+    let bootTimer: ReturnType<typeof setTimeout> | undefined
+    let bootIdleId: number | undefined
+    if (isChat) {
+      online()
+    } else {
+      const startDeferred = () => {
+        if (!stopped) online()
+      }
+      if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+        bootIdleId = window.requestIdleCallback(startDeferred, { timeout: 600 })
+      } else {
+        bootTimer = setTimeout(startDeferred, 400)
+      }
+    }
     return () => {
       stopped = true
+      if (bootTimer) clearTimeout(bootTimer)
+      if (bootIdleId !== undefined && typeof window !== 'undefined' && 'cancelIdleCallback' in window) {
+        window.cancelIdleCallback(bootIdleId)
+      }
       clearInterval(fallback)
       clearInterval(reconcile)
       tabs?.close()
-      window.removeEventListener('focus', online)
+      window.removeEventListener('focus', onFocus)
       window.removeEventListener('online', online)
-      window.removeEventListener('sen-chat-refresh-calls', syncCalls)
+      window.removeEventListener('sen-chat-refresh-calls', onRefreshCalls)
+      document.removeEventListener('visibilitychange', onVisibility)
       void supabase.removeChannel(channel)
     }
   }, [userId])

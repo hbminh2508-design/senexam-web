@@ -276,7 +276,7 @@ export default function DhqghnShell({ children }: { children: React.ReactNode })
 
             <Link href="/dhqghn-dashboard" className="flex items-center gap-2.5 min-w-0">
               <div className="relative h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-blue-200 dark:border-blue-800 bg-white p-0.5">
-                <Image src="/logo.png" alt="SenExam Logo" fill className="object-contain" />
+                <Image src="/logo.png" alt="SenExam Logo" fill sizes="36px" className="object-contain" />
               </div>
               <div className="min-w-0">
                 <div className="text-sm sm:text-base font-bold tracking-tight text-slate-900 dark:text-white truncate">

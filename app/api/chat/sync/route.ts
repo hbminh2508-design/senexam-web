@@ -30,7 +30,7 @@ async function fetchUserConversationsFromDb(db: any, userId: string) {
   const { data: memberships, error } = await db
     .from('chat_members')
     .select(
-      'role, joined_at, chat_conversations:conversation_id(id, type, title, avatar_url, mls_group_id, mls_epoch, updated_at, created_at)'
+      'role, joined_at, chat_conversations:conversation_id(id, type, title, avatar_url, mls_group_id, epoch, updated_at, created_at)'
     )
     .eq('user_id', userId)
 
@@ -57,8 +57,8 @@ async function fetchUserConversationsFromDb(db: any, userId: string) {
         partnerName: conv.title || (isGroup ? 'Nhóm chat' : 'Cuộc trò chuyện'),
         partnerIdentifier: isGroup ? 'Nhóm MLS' : '',
         mlsGroupId: conv.mls_group_id || null,
-        mlsEpoch: conv.mls_epoch ?? 0,
-        epoch: conv.mls_epoch ?? 0,
+        mlsEpoch: conv.epoch ?? 0,
+        epoch: conv.epoch ?? 0,
         role: m.role || 'member',
         avatarUrl: conv.avatar_url || '',
         partnerAvatar: conv.avatar_url || '',

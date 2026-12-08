@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react'
 import { usePathname } from 'next/navigation'
+import { ECO_MODE_CHANGED_EVENT, isEcoModeActive } from './MobileBatteryManager'
 
 interface ParticleNode {
   x: number
@@ -25,6 +26,7 @@ export default function GlobalCanvasEngine() {
   const pathname = usePathname() || '/'
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const [isDark, setIsDark] = useState(false)
+  const [ecoMode, setEcoMode] = useState(false)
 
   // Theo dõi chế độ Sáng / Tối từ document.documentElement
   useEffect(() => {
@@ -32,10 +34,20 @@ export default function GlobalCanvasEngine() {
       setIsDark(document.documentElement.classList.contains('dark'))
     }
     checkDark()
+    setEcoMode(isEcoModeActive())
+
+    const onEcoChange = (e: Event) => {
+      const enabled = (e as CustomEvent<{ enabled?: boolean }>)?.detail?.enabled
+      setEcoMode(typeof enabled === 'boolean' ? enabled : isEcoModeActive())
+    }
+    window.addEventListener(ECO_MODE_CHANGED_EVENT, onEcoChange)
 
     const observer = new MutationObserver(checkDark)
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
-    return () => observer.disconnect()
+    return () => {
+      window.removeEventListener(ECO_MODE_CHANGED_EVENT, onEcoChange)
+      observer.disconnect()
+    }
   }, [])
 
   useEffect(() => {
@@ -45,33 +57,16 @@ export default function GlobalCanvasEngine() {
     const ctx = canvas.getContext('2d', { alpha: true })
     if (!ctx) return
 
-    let animId: number
+    let animId: number | undefined
+    let startTimer: ReturnType<typeof setTimeout> | undefined
+    let idleId: number | undefined
+    let disposed = false
     let isTabVisible = !document.hidden
 
-    let dpr = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 2)
+    const dpr = 1
     let width = (canvas.width = window.innerWidth * dpr)
     let height = (canvas.height = window.innerHeight * dpr)
 
-    let resizeRafId: number | null = null
-    const handleResize = () => {
-      if (resizeRafId !== null) cancelAnimationFrame(resizeRafId)
-      resizeRafId = requestAnimationFrame(() => {
-        if (!canvas) return
-        dpr = Math.min(window.devicePixelRatio || 1, 2)
-        const newW = window.innerWidth * dpr
-        const newH = window.innerHeight * dpr
-        if (canvas.width !== newW) canvas.width = newW
-        if (canvas.height !== newH) canvas.height = newH
-        width = newW
-        height = newH
-      })
-    }
-    window.addEventListener('resize', handleResize, { passive: true })
-
-    // Tạm dừng hoàn toàn Canvas Animation:
-    // 1. Phân hệ FEPN & Bầu Cử
-    // 2. Bên trong TẤT CẢ các phòng thi (HSA, TSA, VNU TEST, University Portal, SEB) để chống giật lag và tập trung 100%
-    // 3. Người dùng bật prefers-reduced-motion
     const isFepn = Boolean(
       pathname.startsWith('/baucu') ||
       pathname.startsWith('/fepn-') ||
@@ -92,18 +87,32 @@ export default function GlobalCanvasEngine() {
     const prefersReducedMotion = typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
-    if (isFepn || isInsideActiveExamRoom || prefersReducedMotion) {
+    const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 768
+
+    if (isFepn || isInsideActiveExamRoom || prefersReducedMotion || ecoMode || isMobileViewport) {
       ctx.clearRect(0, 0, width, height)
-      return () => {
-        window.removeEventListener('resize', handleResize)
-      }
+      return
     }
+
+    let resizeRafId: number | null = null
+    const handleResize = () => {
+      if (resizeRafId !== null) cancelAnimationFrame(resizeRafId)
+      resizeRafId = requestAnimationFrame(() => {
+        if (!canvas) return
+        const newW = window.innerWidth * dpr
+        const newH = window.innerHeight * dpr
+        if (canvas.width !== newW) canvas.width = newW
+        if (canvas.height !== newH) canvas.height = newH
+        width = newW
+        height = newH
+      })
+    }
+    window.addEventListener('resize', handleResize, { passive: true })
 
     // Xác định bộ màu theo tuyến đường (Route-Aware Palette)
     const isAuth = pathname.includes('idp') || pathname.includes('login') || pathname.includes('sign') || pathname.includes('reset')
     const isExam = pathname.includes('exam') || pathname.includes('setup') || pathname.includes('seb')
 
-    // Bảng màu thích ứng
     let colorPaletteDark: string[]
     let colorPaletteLight: string[]
 
@@ -118,26 +127,33 @@ export default function GlobalCanvasEngine() {
       colorPaletteLight = ['rgba(2, 132, 199,', 'rgba(79, 70, 229,', 'rgba(225, 29, 72,', 'rgba(217, 119, 6,']
     }
 
-    // Khởi tạo các hạt nút mạng (30 - 45 hạt tối ưu)
-    const particleCount = Math.min(42, Math.max(20, Math.floor((window.innerWidth * window.innerHeight) / 28000)))
+    // Khởi tạo các hạt nút mạng tối ưu (12 - 24 hạt, ~30fps, DPR = 1)
+    const particleCount = Math.min(24, Math.max(12, Math.floor((window.innerWidth * window.innerHeight) / 55000)))
     const particles: ParticleNode[] = []
 
     for (let i = 0; i < particleCount; i++) {
       particles.push({
         x: Math.random() * width,
         y: Math.random() * height,
-        vx: (Math.random() - 0.5) * 0.35 * dpr,
-        vy: (Math.random() - 0.5) * 0.35 * dpr,
-        radius: (Math.random() * 1.8 + 1.2) * dpr,
-        baseAlpha: Math.random() * 0.28 + 0.12,
+        vx: (Math.random() - 0.5) * 0.35,
+        vy: (Math.random() - 0.5) * 0.35,
+        radius: Math.random() * 1.6 + 1.2,
+        baseAlpha: Math.random() * 0.25 + 0.12,
         colorIdx: Math.floor(Math.random() * colorPaletteDark.length),
       })
     }
 
+    const minFrameMs = 33
     let lastTime = performance.now()
+    let lastDraw = 0
 
     const render = (nowTime: number) => {
-      if (!isTabVisible) return
+      if (disposed || !isTabVisible) return
+      if (nowTime - lastDraw < minFrameMs) {
+        animId = requestAnimationFrame(render)
+        return
+      }
+      lastDraw = nowTime
 
       const dt = Math.min((nowTime - lastTime) / 1000, 0.1)
       lastTime = nowTime
@@ -145,19 +161,21 @@ export default function GlobalCanvasEngine() {
       ctx.clearRect(0, 0, width, height)
 
       const colors = isDark ? colorPaletteDark : colorPaletteLight
-      const maxDist = 130 * dpr
+      const maxDist = 130
+      const maxDistSq = maxDist * maxDist
 
-      // 1. Vẽ các sợi dây liên kết giữa các nốt
-      ctx.lineWidth = 0.7 * dpr
+      // 1. Vẽ các sợi dây liên kết giữa các nốt (lọc khoảng cách bình phương trước khi căn bậc hai)
+      ctx.lineWidth = 0.7
       for (let i = 0; i < particles.length; i++) {
         const p1 = particles[i]
         for (let j = i + 1; j < particles.length; j++) {
           const p2 = particles[j]
           const dx = p1.x - p2.x
           const dy = p1.y - p2.y
-          const dist = Math.sqrt(dx * dx + dy * dy)
+          const distSq = dx * dx + dy * dy
 
-          if (dist < maxDist) {
+          if (distSq < maxDistSq) {
+            const dist = Math.sqrt(distSq)
             const alpha = (1 - dist / maxDist) * (isDark ? 0.14 : 0.08)
             ctx.strokeStyle = `${colors[p1.colorIdx]} ${alpha})`
             ctx.beginPath()
@@ -174,7 +192,6 @@ export default function GlobalCanvasEngine() {
         p.x += p.vx * dt * 60
         p.y += p.vy * dt * 60
 
-        // Phản xạ biên mềm mại
         if (p.x < 0) {
           p.x = 0
           p.vx *= -1
@@ -196,45 +213,44 @@ export default function GlobalCanvasEngine() {
         ctx.fill()
       }
 
-      // Kiểm tra tùy chọn giảm chuyển động (prefers-reduced-motion) để tối ưu Accessibility & PIN
-    if (prefersReducedMotion) {
-      return () => {
-        if (resizeRafId !== null) cancelAnimationFrame(resizeRafId)
-        window.removeEventListener('resize', handleResize)
-      }
-    }
-
-    animId = requestAnimationFrame(render)
+      animId = requestAnimationFrame(render)
     }
 
     const handleVisibility = () => {
       isTabVisible = !document.hidden
-      if (isTabVisible) {
+      if (isTabVisible && !disposed) {
         lastTime = performance.now()
-        render(lastTime)
-      } else {
+        animId = requestAnimationFrame(render)
+      } else if (animId !== undefined) {
         cancelAnimationFrame(animId)
       }
     }
     document.addEventListener('visibilitychange', handleVisibility)
 
-    // Kiểm tra tùy chọn giảm chuyển động (prefers-reduced-motion) để tối ưu Accessibility & PIN
-    if (prefersReducedMotion) {
-      return () => {
-        if (resizeRafId !== null) cancelAnimationFrame(resizeRafId)
-        window.removeEventListener('resize', handleResize)
-      }
+    const startLoop = () => {
+      if (disposed || !isTabVisible) return
+      lastTime = performance.now()
+      animId = requestAnimationFrame(render)
     }
 
-    animId = requestAnimationFrame(render)
+    if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+      idleId = window.requestIdleCallback(startLoop, { timeout: 350 })
+    } else {
+      startTimer = setTimeout(startLoop, 300)
+    }
 
     return () => {
-      cancelAnimationFrame(animId)
+      disposed = true
+      if (animId !== undefined) cancelAnimationFrame(animId)
       if (resizeRafId !== null) cancelAnimationFrame(resizeRafId)
+      if (startTimer) clearTimeout(startTimer)
+      if (idleId !== undefined && typeof window !== 'undefined' && 'cancelIdleCallback' in window) {
+        window.cancelIdleCallback(idleId)
+      }
       window.removeEventListener('resize', handleResize)
       document.removeEventListener('visibilitychange', handleVisibility)
     }
-  }, [pathname, isDark])
+  }, [pathname, isDark, ecoMode])
 
   const isFepn = Boolean(
     pathname.startsWith('/baucu') ||

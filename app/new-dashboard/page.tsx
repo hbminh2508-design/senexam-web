@@ -2,9 +2,10 @@
 
 import React from 'react'
 import Link from 'next/link'
+import Image from 'next/image'
 import { useRouter } from 'next/navigation'
 import { Baloo_2, Nunito } from 'next/font/google'
-import { useDeferredValue, useEffect, useMemo, useState, useSyncExternalStore, type ComponentType } from 'react'
+import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react'
 import {
   ArrowRight,
   BadgeCheck,
@@ -13,25 +14,16 @@ import {
   Compass,
   CreditCard,
   Crown,
-  Eye,
-  EyeOff,
   Flame,
   FlaskConical,
   Gauge,
   HelpCircle,
-  KeyRound,
-  Layers,
   Loader2,
-  Lock,
   LogOut,
-  Mail,
   MapPin,
   MessageCircle,
   MessageSquare,
   Moon,
-  Palette,
-  PlaySquare,
-  RefreshCw,
   Rocket,
   School,
   Settings,
@@ -42,18 +34,13 @@ import {
   User,
   Video,
   Zap,
-  FileCheck,
   Gift,
   ShieldCheck,
-  Gem,
   GraduationCap,
   Box,
   Brain,
   Check,
-  CheckCircle2,
-  AlertCircle,
   Copy,
-  QrCode,
   X,
 } from 'lucide-react'
 import { supabase } from '@/lib/supabaseClient'
@@ -62,14 +49,21 @@ import { getModernThemeVars } from '@/app/components/modernTheme'
 import ModernLoading from '@/app/components/ModernLoading'
 import { useNewUiPrefs } from '@/app/components/useNewUiPrefs'
 import { linkWithGoogle } from '@/lib/authHelper'
-import SecurePasswordChangeCard from '@/app/components/SecurePasswordChangeCard'
 import dynamic from 'next/dynamic'
 import { processAutoRenew } from '@/lib/autoRenewService'
 import { isEcoModeActive, setEcoModeActive } from '@/app/components/MobileBatteryManager'
 import { getPlanTierName, getTotalSenaiDailyLimit } from '@/lib/vipMembership'
-import { getEffectiveSenaiTier, SENAI_TIER_LABEL, SENAI_TIER_DAILY_LIMIT, type SenAiTierCode } from '@/lib/senaiTiers'
+import { getEffectiveSenaiTier, SENAI_TIER_LABEL, SENAI_TIER_DAILY_LIMIT } from '@/lib/senaiTiers'
 import ExamVersionButton from '@/app/components/ExamVersionButton'
 import { APP_VERSION } from '@/lib/version'
+
+const SecurePasswordChangeCard = dynamic(
+  () => import('@/app/components/SecurePasswordChangeCard'),
+  {
+    loading: () => <div className="min-h-[76px] rounded-[26px] border border-black/10 dark:border-white/10 bg-white/80 dark:bg-slate-900/80" />,
+    ssr: false,
+  }
+)
 
 const DashboardSenAiStudio = dynamic(
   () => import('@/app/components/DashboardSenAiStudio'),
@@ -325,8 +319,79 @@ const QUICK_ACTIONS: QuickAction[] = [
 
 const clampPercent = (value: number) => Math.max(0, Math.min(100, value))
 
+async function fetchSenaiQuota(accessToken?: string): Promise<{ used?: number; limit?: number } | null> {
+  try {
+    let token = accessToken
+    if (!token) {
+      const { data } = await supabase.auth.getSession()
+      token = data?.session?.access_token
+    }
+    if (!token) return null
+    const res = await fetch('/api/senai/quota', {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store',
+    })
+    if (!res.ok) return null
+    return await res.json()
+  } catch {
+    return null
+  }
+}
+
+function useIsDesktop() {
+  return useSyncExternalStore(
+    (onStoreChange) => {
+      if (typeof window === 'undefined') return () => {}
+      const mql = window.matchMedia('(min-width: 768px)')
+      mql.addEventListener('change', onStoreChange)
+      return () => mql.removeEventListener('change', onStoreChange)
+    },
+    () => (typeof window !== 'undefined' ? window.matchMedia('(min-width: 768px)').matches : true),
+    () => true,
+  )
+}
+
+function DeferredSection({ children, minHeight = 160 }: { children: ReactNode; minHeight?: number }) {
+  const hostRef = useRef<HTMLDivElement | null>(null)
+  const [visible, setVisible] = useState(false)
+
+  useEffect(() => {
+    if (visible) return
+    const el = hostRef.current
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setVisible(true)
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisible(true)
+          observer.disconnect()
+        }
+      },
+      { rootMargin: '200px 0px' },
+    )
+    observer.observe(el)
+    const fallbackTimer = setTimeout(() => {
+      setVisible(true)
+      observer.disconnect()
+    }, 1500)
+    return () => {
+      clearTimeout(fallbackTimer)
+      observer.disconnect()
+    }
+  }, [visible])
+
+  return (
+    <div ref={hostRef} style={!visible ? { minHeight } : undefined}>
+      {visible ? children : null}
+    </div>
+  )
+}
+
 function NewDashboardContent() {
   const router = useRouter()
+  const isDesktop = useIsDesktop()
   const { isBetaTester: hookBeta } = useNewUiPrefs()
 
   const [loading, setLoading] = useState(true)
@@ -378,60 +443,26 @@ function NewDashboardContent() {
   const [mfaSetupCode, setMfaSetupCode] = useState('')
   const [copiedMfaSecret, setCopiedMfaSecret] = useState(false)
 
-  // Đổi mật khẩu nâng cao 2 lớp & Xác thực Email
-  const [newPassword, setNewPassword] = useState('')
-  const [confirmPassword, setConfirmPassword] = useState('')
-  const [showPasswordText, setShowPasswordText] = useState(false)
-  const [showConfirmPasswordText, setShowConfirmPasswordText] = useState(false)
-  const [savingPassword, setSavingPassword] = useState(false)
-  const [passwordMsg, setPasswordMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
-  const [passwordVerificationSent, setPasswordVerificationSent] = useState(false)
-  const [resendCooldown, setResendCooldown] = useState(0)
-
   // Hiển thị phiên bản Web (2.0 vs 2.0.2194023.4923.01)
   const [savingSettings, setSavingSettings] = useState(false)
   const [chatBubbleEnabled, setChatBubbleEnabled] = useState(true)
-
-  // Tiêu chí bảo mật mật khẩu
-  const hasMinLength = newPassword.length >= 8
-  const hasUpperCase = /[A-Z]/.test(newPassword)
-  const hasLowerCase = /[a-z]/.test(newPassword)
-  const hasNumberOrSpecial = /[0-9]/.test(newPassword) || /[^A-Za-z0-9]/.test(newPassword)
-  const isPasswordMatched = Boolean(confirmPassword && newPassword === confirmPassword)
-  const isPasswordValid = hasMinLength && hasUpperCase && hasLowerCase && hasNumberOrSpecial && isPasswordMatched
+  const [needsProfileCompletion, setNeedsProfileCompletion] = useState(false)
+  const [incompleteProfileData, setIncompleteProfileData] = useState<{
+    full_name?: string | null
+    class_name?: string | null
+    school?: string | null
+    province?: string | null
+    phone_number?: string | null
+    phone?: string | null
+  } | null>(null)
 
   const deferredQuery = useDeferredValue(query)
-
-  // Đếm lùi thời gian gửi lại email
-  useEffect(() => {
-    if (resendCooldown <= 0) return
-    const timer = setInterval(() => {
-      setResendCooldown((prev) => Math.max(0, prev - 1))
-    }, 1000)
-    return () => clearInterval(timer)
-  }, [resendCooldown])
 
   useEffect(() => {
     let disposed = false
     const dark = document.documentElement.classList.contains('dark') || localStorage.getItem('theme') === 'dark'
     if (dark) document.documentElement.classList.add('dark')
     setIsDark(dark)
-    if (typeof document !== 'undefined') {
-      const iconSelectors = ["link[rel*='icon']", "link[rel='shortcut icon']", "link[rel='apple-touch-icon']"]
-      let updated = false
-      iconSelectors.forEach((sel) => {
-        document.querySelectorAll<HTMLLinkElement>(sel).forEach((el) => {
-          el.href = '/logo.png'
-          updated = true
-        })
-      })
-      if (!updated) {
-        const newLink = document.createElement('link')
-        newLink.rel = 'icon'
-        newLink.href = '/logo.png'
-        document.head.appendChild(newLink)
-      }
-    }
     setIsEcoMode(isEcoModeActive())
     setChatBubbleEnabled(localStorage.getItem('sen_chat_bubble_disabled') !== '1')
     setDashboardStudioEnabled(localStorage.getItem('sen_dashboard_studio_disabled') !== '1')
@@ -444,7 +475,8 @@ function NewDashboardContent() {
     const init = async () => {
       try {
         const { data: sessData } = await supabase.auth.getSession()
-        let user = sessData?.session?.user || null
+        let activeSession = sessData?.session || null
+        let user = activeSession?.user || null
         if (!user) {
           try {
             const { data: authData } = await supabase.auth.getUser()
@@ -457,7 +489,8 @@ function NewDashboardContent() {
           await new Promise((resolve) => setTimeout(resolve, 500))
           if (disposed) return
           const { data: retrySess } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }))
-          user = retrySess?.session?.user || null
+          activeSession = retrySess?.session || null
+          user = activeSession?.user || null
           if (!user) {
             const { data: retryAuth } = await supabase.auth.getUser().catch(() => ({ data: { user: null } }))
             user = retryAuth?.user || null
@@ -483,6 +516,8 @@ function NewDashboardContent() {
           }
         }
 
+        const accessToken = activeSession?.access_token
+
         if (!disposed) {
           setUserEmail(user.email || '')
           setUserId(user.id)
@@ -490,41 +525,33 @@ function NewDashboardContent() {
           setLinkedGoogle(!!isGoogle)
         }
 
-        // Kiểm tra trạng thái Sen 2FA (TOTP)
-        try {
-          const { data: factorsData } = await supabase.auth.mfa.listFactors()
-          const verifiedFactor = factorsData?.totp?.find((f: any) => f.status === 'verified')
-          if (!disposed && verifiedFactor) {
-            setHasMfaEnrolled(true)
-            setMfaFactorId(verifiedFactor.id)
-          }
-        } catch (mfaErr) {
-          console.warn('Lỗi kiểm tra Sen 2FA:', mfaErr)
-        }
+        const [profileSettled, submissionsSettled, announcementsSettled, quotaSettled, overviewSettled] =
+          await Promise.allSettled([
+            supabase
+              .from('profiles')
+              .select('is_beta_tester, full_name, class_name, phone_number, phone, theme_color, ui_mode, vip_expires_at, plan_tier, target_exams, school, province, sencash_balance, role, streak_days, last_checkin_date, chat_bubble_disabled, senai_tier, senai_tier_expires_at, senai_tier_permanent')
+              .eq('id', user.id)
+              .maybeSingle(),
+            supabase
+              .from('submissions')
+              .select('id', { count: 'exact', head: true })
+              .eq('user_id', user.id),
+            supabase
+              .from('announcements')
+              .select('id')
+              .order('created_at', { ascending: false }),
+            fetchSenaiQuota(accessToken),
+            fetch('/api/dhqghn/overview', {
+              headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+              cache: 'no-store',
+            }).then((r) => (r.ok ? r.json() : null)),
+          ])
 
-        try {
-          await ensureStudentProfile(user.id)
-        } catch (e) {
-          console.warn('ensureStudentProfile delay in dashboard:', e)
-        }
-
-        const [profileRes, submissionsRes, announcementsRes] = await Promise.all([
-          supabase
-            .from('profiles')
-            .select('is_beta_tester, full_name, theme_color, ui_mode, vip_expires_at, plan_tier, target_exams, school, province, sencash_balance, role, streak_days, last_checkin_date, chat_bubble_disabled, senai_tier, senai_tier_expires_at, senai_tier_permanent')
-            .eq('id', user.id)
-            .maybeSingle(),
-          supabase
-            .from('submissions')
-            .select('id', { count: 'exact', head: true })
-            .eq('user_id', user.id),
-          supabase
-            .from('announcements')
-            .select('id')
-            .order('created_at', { ascending: false }),
-        ])
-
-        const profile = profileRes?.data || null
+        const profile = profileSettled.status === 'fulfilled' ? (profileSettled.value?.data || null) : null
+        const submissionsRes = submissionsSettled.status === 'fulfilled' ? submissionsSettled.value : null
+        const announcementsRes = announcementsSettled.status === 'fulfilled' ? announcementsSettled.value : null
+        const qData = quotaSettled.status === 'fulfilled' ? quotaSettled.value : null
+        const vnuRes = overviewSettled.status === 'fulfilled' ? overviewSettled.value : null
         const beta = profile ? profile.is_beta_tester === true : (localStorage.getItem('senexam_beta_tester') === '1')
 
         if (!disposed) {
@@ -548,39 +575,34 @@ function NewDashboardContent() {
           setSenaiTierExpiresAt(profile?.senai_tier_expires_at || null)
           setSenaiTierPermanent(!!profile?.senai_tier_permanent)
 
+          if (qData && typeof qData.used === 'number') {
+            setSenaiQuotaUsed(qData.used)
+            if (typeof qData.limit === 'number') setSenaiQuotaLimit(qData.limit)
+          }
+
+          if (vnuRes?.success && Array.isArray(vnuRes.subjects)) {
+            const pubList = vnuRes.subjects.filter((s: any) => s.status === 'published')
+            const avgProg =
+              pubList.length > 0
+                ? Math.round(pubList.reduce((acc: number, s: any) => acc + (Number(s.progressPercent) || 0), 0) / pubList.length)
+                : null
+            setVnuStats({ publishedCount: pubList.length, progressPercent: avgProg })
+          }
+
           // Mở giao diện ngay lập tức khi đã có profile
           setLoading(false)
 
-          // Lấy hạn mức Quota SenAI hôm nay ngầm
-          try {
-            const qRes = await fetch('/api/senai/quota')
-            if (qRes.ok) {
-              const qData = await qRes.json()
-              if (!disposed && typeof qData.used === 'number') {
-                setSenaiQuotaUsed(qData.used)
-                if (typeof qData.limit === 'number') setSenaiQuotaLimit(qData.limit)
-              }
-            }
-          } catch {}
-
-          try {
-            const token = sessData?.session?.access_token
-            fetch('/api/dhqghn/overview', {
-              headers: token ? { Authorization: `Bearer ${token}` } : {},
+          if (profile && (!profile.school || !profile.class_name || (!profile.phone_number && !profile.phone))) {
+            setIncompleteProfileData({
+              full_name: profile.full_name || user.user_metadata?.full_name || '',
+              class_name: profile.class_name || '',
+              school: profile.school || '',
+              province: profile.province || '',
+              phone_number: profile.phone_number || '',
+              phone: profile.phone || '',
             })
-              .then((r) => r.json())
-              .then((vnuRes) => {
-                if (!disposed && vnuRes?.success && Array.isArray(vnuRes.subjects)) {
-                  const pubList = vnuRes.subjects.filter((s: any) => s.status === 'published')
-                  const avgProg =
-                    pubList.length > 0
-                      ? Math.round(pubList.reduce((acc: number, s: any) => acc + (Number(s.progressPercent) || 0), 0) / pubList.length)
-                      : null
-                  setVnuStats({ publishedCount: pubList.length, progressPercent: avgProg })
-                }
-              })
-              .catch(() => {})
-          } catch {}
+            setNeedsProfileCompletion(true)
+          }
 
           // Đồng bộ cài đặt bong bóng chat từ Supabase Cloud
           if (typeof profile?.chat_bubble_disabled === 'boolean') {
@@ -608,9 +630,28 @@ function NewDashboardContent() {
 
           setStreakDays(profile?.streak_days || 1)
 
+          // Tác vụ nền không chặn render ban đầu
+          if (!profile) {
+            ensureStudentProfile(user.id).catch((e) => {
+              console.warn('ensureStudentProfile delay in dashboard:', e)
+            })
+          }
+
+          supabase.auth.mfa.listFactors()
+            .then(({ data: factorsData }) => {
+              const verifiedFactor = factorsData?.totp?.find((f: any) => f.status === 'verified')
+              if (!disposed && verifiedFactor) {
+                setHasMfaEnrolled(true)
+                setMfaFactorId(verifiedFactor.id)
+              }
+            })
+            .catch((mfaErr) => {
+              console.warn('Lỗi kiểm tra Sen 2FA:', mfaErr)
+            })
+
           // Tự động kiểm tra gia hạn VIP/Sen AI bằng SC (tự hủy nếu không đủ tiền)
-          try {
-            processAutoRenew(user.id).then((autoRenewRes) => {
+          processAutoRenew(user.id)
+            .then((autoRenewRes) => {
               if (autoRenewRes.messages.length > 0 && !disposed) {
                 setAutoRenewMessage(autoRenewRes.messages.join(' • '))
                 supabase
@@ -625,8 +666,8 @@ function NewDashboardContent() {
                     }
                   })
               }
-            }).catch(() => {})
-          } catch {}
+            })
+            .catch(() => {})
         }
       } catch (err: any) {
         if (err?.name === 'AbortError' || String(err).includes('aborted')) return
@@ -642,16 +683,11 @@ function NewDashboardContent() {
     init()
 
     const onQuotaChanged = async () => {
-      try {
-        const qRes = await fetch('/api/senai/quota')
-        if (qRes.ok) {
-          const qData = await qRes.json()
-          if (!disposed && typeof qData.used === 'number') {
-            setSenaiQuotaUsed(qData.used)
-            if (typeof qData.limit === 'number') setSenaiQuotaLimit(qData.limit)
-          }
-        }
-      } catch {}
+      const qData = await fetchSenaiQuota()
+      if (!disposed && qData && typeof qData.used === 'number') {
+        setSenaiQuotaUsed(qData.used)
+        if (typeof qData.limit === 'number') setSenaiQuotaLimit(qData.limit)
+      }
     }
     window.addEventListener('senai-quota-updated', onQuotaChanged)
 
@@ -898,41 +934,6 @@ function NewDashboardContent() {
     }
   }
 
-  // Đổi mật khẩu bảo mật (Yêu cầu xác thực Email)
-  const handleRequestPasswordChange = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!isPasswordValid) {
-      setPasswordMsg({ type: 'error', text: 'Vui lòng đáp ứng đầy đủ tất cả các yêu cầu bảo mật mật khẩu bên dưới.' })
-      return
-    }
-    if (!userEmail) {
-      setPasswordMsg({ type: 'error', text: 'Không tìm thấy địa chỉ email của tài khoản.' })
-      return
-    }
-
-    setSavingPassword(true)
-    setPasswordMsg(null)
-    try {
-      const redirectUrl = typeof window !== 'undefined' ? `${window.location.origin}/new-reset-password` : undefined
-      const { error } = await supabase.auth.resetPasswordForEmail(userEmail, {
-        redirectTo: redirectUrl,
-      })
-      if (error) throw error
-
-      setPasswordVerificationSent(true)
-      setPasswordMsg({
-        type: 'success',
-        text: `Đã gửi liên kết xác thực bảo mật tới email ${userEmail}! Vui lòng mở hòm thư và bấm xác nhận để hoàn tất chuyển sang mật khẩu mới.`,
-      })
-      setResendCooldown(60)
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Gửi yêu cầu đổi mật khẩu thất bại. Vui lòng thử lại.'
-      setPasswordMsg({ type: 'error', text: msg })
-    } finally {
-      setSavingPassword(false)
-    }
-  }
-
   // Đăng xuất
   const handleLogout = async () => {
     await supabase.auth.signOut()
@@ -969,7 +970,8 @@ function NewDashboardContent() {
         {/* Chỉ hiển thị: Top-right VIP & SC, Ô chào buổi, Thanh tiến trình mobile,   */}
         {/* Nút liên kết Google & Cài đặt web. Tính năng xem qua Bottom Navbar.      */}
         {/* ========================================================================= */}
-        <div className="block md:hidden space-y-4 pb-6">
+        {!isDesktop ? (
+        <div className="space-y-4 pb-6">
           
           {/* 1. Header Mobile: Góc trên bên trái là Hồ sơ, GÓC TRÊN BÊN PHẢI HIỂN THỊ VIP GÌ VÀ SỐ SC */}
           <div className="flex items-center justify-between gap-2 pt-1 pb-1">
@@ -1027,14 +1029,14 @@ function NewDashboardContent() {
                     </span>
                   ) : planTier === 'premium_plus' ? (
                     <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-gradient-to-r from-amber-500/25 via-yellow-400/35 to-amber-500/25 dark:from-amber-500/25 dark:via-yellow-400/25 dark:to-amber-500/25 text-amber-950 dark:text-amber-200 border border-amber-500/50 shadow-[0_2px_10px_rgba(217,119,6,0.22)]">
-                      <Crown className="h-3 w-3 text-amber-700 dark:text-amber-400 fill-amber-500/30 animate-pulse" />
+                      <Crown className="h-3 w-3 text-amber-700 dark:text-amber-400 fill-amber-500/30" />
                       <span className="bg-gradient-to-r from-amber-950 via-amber-800 to-yellow-900 dark:from-amber-200 dark:via-yellow-100 dark:to-amber-300 bg-clip-text text-transparent font-black flex items-center">
                         PREMIUM<span className="text-amber-600 dark:text-yellow-300 font-black ml-0.5 text-xs drop-shadow-[0_0_8px_rgba(245,158,11,0.9)]">+</span>
                       </span>
                     </span>
                   ) : planTier === 'premium' ? (
                     <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-gradient-to-r from-amber-400/25 via-amber-300/35 to-yellow-400/25 dark:from-amber-500/20 dark:via-yellow-400/20 dark:to-amber-500/20 text-amber-950 dark:text-amber-300 border border-amber-600/40 dark:border-amber-400/50 shadow-[0_2px_8px_rgba(217,119,6,0.18)] dark:shadow-[0_0_12px_rgba(245,158,11,0.25)]">
-                      <Crown className="h-3 w-3 text-amber-800 dark:text-amber-400 fill-amber-500/30 animate-pulse" />
+                      <Crown className="h-3 w-3 text-amber-800 dark:text-amber-400 fill-amber-500/30" />
                       <span className="bg-gradient-to-r from-amber-950 via-amber-800 to-yellow-900 dark:from-amber-300 dark:via-yellow-200 dark:to-amber-400 bg-clip-text text-transparent font-black">
                         PREMIUM
                       </span>
@@ -1116,22 +1118,21 @@ function NewDashboardContent() {
           {/* SenAI Studio Quick Workspace trên Mobile (Thành viên SenAI Ultra / Max) */}
           {canUseSenAiStudio && dashboardStudioEnabled && (
             <div className="pt-1">
-              <DashboardSenAiStudio
-                userId={userId}
-                tierLabel={senaiTierLabel}
-                effectiveTier={effectiveSenaiTier}
-                remainingQuestions={remainingSenaiQuestions}
-                dailyLimit={effectiveDailyLimit}
-                onQuotaUpdated={() => {
-                  fetch('/api/senai/quota')
-                    .then(r => r.json())
-                    .then(q => {
-                      if (typeof q.used === 'number') setSenaiQuotaUsed(q.used)
-                      if (typeof q.limit === 'number') setSenaiQuotaLimit(q.limit)
+              <DeferredSection minHeight={220}>
+                <DashboardSenAiStudio
+                  userId={userId}
+                  tierLabel={senaiTierLabel}
+                  effectiveTier={effectiveSenaiTier}
+                  remainingQuestions={remainingSenaiQuestions}
+                  dailyLimit={effectiveDailyLimit}
+                  onQuotaUpdated={() => {
+                    fetchSenaiQuota().then((q) => {
+                      if (q && typeof q.used === 'number') setSenaiQuotaUsed(q.used)
+                      if (q && typeof q.limit === 'number') setSenaiQuotaLimit(q.limit)
                     })
-                    .catch(() => {})
-                }}
-              />
+                  }}
+                />
+              </DeferredSection>
             </div>
           )}
 
@@ -1389,7 +1390,9 @@ function NewDashboardContent() {
           </div>
 
           {/* Thẻ Đổi Mật Khẩu Riêng Biệt Trên Mobile NẰM DƯỚI SEN 2FA */}
-          <SecurePasswordChangeCard userEmail={userEmail} isDark={isDark} defaultCollapsed={true} />
+          <DeferredSection minHeight={76}>
+            <SecurePasswordChangeCard userEmail={userEmail} isDark={isDark} defaultCollapsed={true} />
+          </DeferredSection>
 
           {/* 6. Thẻ Cài Đặt Web Trên Mobile */}
           <div className="rounded-[26px] border border-black/10 dark:border-white/10 bg-white/95 dark:bg-slate-900/95 p-4.5 shadow-sm space-y-3.5">
@@ -1554,43 +1557,43 @@ function NewDashboardContent() {
             </div>
           </div>
         </div>
-
-        {/* ========================================================================= */}
-        {/* GIAO DIỆN DESKTOP TOÀN DIỆN (hidden md:block)                             */}
-        {/* ========================================================================= */}
-        <div className="hidden md:block">
+        ) : (
+        <div>
         
         {/* BRANDING NHẬN DIỆN THƯƠNG HIỆU & HẠNG THÀNH VIÊN ĐẶT NGOÀI KHUNG THẺ */}
         <div className="mb-3.5 flex items-center justify-between px-2">
           <div className="flex items-center gap-2.5">
-            <img
+            <Image
               src="/logo.png"
               alt="SenExam Logo"
+              width={32}
+              height={32}
+              sizes="32px"
               className="h-8 w-8 object-contain drop-shadow-md shrink-0 select-none"
             />
             {isVipUser ? (
               planTier === 'sen_one' ? (
-                <span className="inline-flex items-center px-3.5 py-1.5 rounded-full text-xs font-black uppercase tracking-wider bg-gradient-to-r from-amber-400/25 via-pink-400/25 to-indigo-500/25 dark:from-amber-500/20 dark:via-pink-500/20 dark:to-indigo-500/20 border border-amber-500/40 shadow-[0_2px_14px_rgba(245,158,11,0.25)] text-amber-950 dark:text-amber-200 backdrop-blur-md">
+                <span className="inline-flex items-center px-3.5 py-1.5 rounded-full text-xs font-black uppercase tracking-wider bg-gradient-to-r from-amber-400/25 via-pink-400/25 to-indigo-500/25 dark:from-amber-500/20 dark:via-pink-500/20 dark:to-indigo-500/20 border border-amber-500/40 shadow-[0_2px_14px_rgba(245,158,11,0.25)] text-amber-950 dark:text-amber-200">
                   <span className="bg-gradient-to-r from-amber-700 via-rose-600 to-indigo-600 dark:from-amber-300 dark:via-rose-300 dark:to-indigo-300 bg-clip-text text-transparent font-black tracking-widest">
                     SEN ONE
                   </span>
                 </span>
               ) : planTier === 'premium_plus' ? (
-                <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-black uppercase tracking-wider bg-gradient-to-r from-amber-400/30 via-yellow-300/40 to-amber-500/30 dark:from-amber-500/25 dark:via-yellow-400/25 dark:to-amber-500/25 border border-amber-500/50 shadow-[0_2px_14px_rgba(217,119,6,0.3)] text-amber-950 dark:text-amber-300 backdrop-blur-md">
-                  <Crown className="h-4 w-4 text-amber-800 dark:text-amber-300 fill-amber-500/40 animate-pulse" />
+                <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-black uppercase tracking-wider bg-gradient-to-r from-amber-400/30 via-yellow-300/40 to-amber-500/30 dark:from-amber-500/25 dark:via-yellow-400/25 dark:to-amber-500/25 border border-amber-500/50 shadow-[0_2px_14px_rgba(217,119,6,0.3)] text-amber-950 dark:text-amber-300">
+                  <Crown className="h-4 w-4 text-amber-800 dark:text-amber-300 fill-amber-500/40" />
                   <span className="bg-gradient-to-r from-amber-950 via-amber-800 to-yellow-900 dark:from-amber-200 dark:via-yellow-100 dark:to-amber-300 bg-clip-text text-transparent font-black tracking-widest flex items-center">
                     PREMIUM<span className="text-amber-600 dark:text-yellow-300 font-black ml-0.5 text-sm drop-shadow-[0_0_8px_rgba(245,158,11,0.9)]">+</span>
                   </span>
                 </span>
               ) : planTier === 'premium' ? (
-                <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-black uppercase tracking-wider bg-gradient-to-r from-amber-400/25 via-amber-300/35 to-yellow-400/25 dark:from-amber-500/20 dark:via-yellow-400/20 dark:to-amber-500/20 border border-amber-600/40 dark:border-amber-400/50 shadow-[0_2px_12px_rgba(217,119,6,0.2)] dark:shadow-[0_0_20px_rgba(245,158,11,0.25)] text-amber-950 dark:text-amber-400 backdrop-blur-md">
-                  <Crown className="h-4 w-4 text-amber-800 dark:text-amber-400 fill-amber-500/30 animate-pulse" />
+                <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-black uppercase tracking-wider bg-gradient-to-r from-amber-400/25 via-amber-300/35 to-yellow-400/25 dark:from-amber-500/20 dark:via-yellow-400/20 dark:to-amber-500/20 border border-amber-600/40 dark:border-amber-400/50 shadow-[0_2px_12px_rgba(217,119,6,0.2)] dark:shadow-[0_0_20px_rgba(245,158,11,0.25)] text-amber-950 dark:text-amber-400">
+                  <Crown className="h-4 w-4 text-amber-800 dark:text-amber-400 fill-amber-500/30" />
                   <span className="bg-gradient-to-r from-amber-950 via-amber-800 to-yellow-900 dark:from-amber-300 dark:via-yellow-200 dark:to-amber-400 bg-clip-text text-transparent font-black tracking-widest">
                     PREMIUM
                   </span>
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-black uppercase tracking-wider bg-amber-500/15 dark:bg-amber-500/20 border border-amber-500/30 text-amber-900 dark:text-amber-300 backdrop-blur-md">
+                <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-black uppercase tracking-wider bg-amber-500/15 dark:bg-amber-500/20 border border-amber-500/30 text-amber-900 dark:text-amber-300">
                   <Crown className="h-4 w-4 text-amber-600 dark:text-amber-400" />
                   <span className="font-black tracking-widest">
                     SEN VIP
@@ -1756,22 +1759,21 @@ function NewDashboardContent() {
         {/* SENAI STUDIO WORKSPACE CHO THÀNH VIÊN SENAI ULTRA / SEN MAX */}
         {canUseSenAiStudio && dashboardStudioEnabled && (
           <div className="mt-6">
-            <DashboardSenAiStudio
-              userId={userId}
-              tierLabel={senaiTierLabel}
-              effectiveTier={effectiveSenaiTier}
-              remainingQuestions={remainingSenaiQuestions}
-              dailyLimit={effectiveDailyLimit}
-              onQuotaUpdated={() => {
-                fetch('/api/senai/quota')
-                  .then((r) => r.json())
-                  .then((q) => {
-                    if (typeof q.used === 'number') setSenaiQuotaUsed(q.used)
-                    if (typeof q.limit === 'number') setSenaiQuotaLimit(q.limit)
+            <DeferredSection minHeight={260}>
+              <DashboardSenAiStudio
+                userId={userId}
+                tierLabel={senaiTierLabel}
+                effectiveTier={effectiveSenaiTier}
+                remainingQuestions={remainingSenaiQuestions}
+                dailyLimit={effectiveDailyLimit}
+                onQuotaUpdated={() => {
+                  fetchSenaiQuota().then((q) => {
+                    if (q && typeof q.used === 'number') setSenaiQuotaUsed(q.used)
+                    if (q && typeof q.limit === 'number') setSenaiQuotaLimit(q.limit)
                   })
-                  .catch(() => {})
-              }}
-            />
+                }}
+              />
+            </DeferredSection>
           </div>
         )}
 
@@ -1802,7 +1804,7 @@ function NewDashboardContent() {
 
             {/* CÁC PHẦN CHIA NGANG (VẼ ĐƯỜNG CHIA NGHỆ THUẬT, ICON TRONG GIỮ NGUYÊN BẢN KHÔNG BETA) */}
             <div className="mt-4 space-y-6">
-              {ACTION_CATEGORIES.filter((c) => c.key !== 'all').map((cat) => {
+              {ACTION_CATEGORIES.filter((c) => c.key !== 'all').map((cat, catIdx) => {
                 const groupItems = displayActions.filter((a) => a.category === cat.key)
                 if (groupItems.length === 0) return null
 
@@ -1817,7 +1819,11 @@ function NewDashboardContent() {
                     : { line: 'from-rose-500/50 via-rose-500/20 to-transparent', badge: 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20' }
 
                 return (
-                  <div key={cat.key} className="space-y-3">
+                  <div
+                    key={cat.key}
+                    className="space-y-3"
+                    style={catIdx > 0 ? { contentVisibility: 'auto', containIntrinsicSize: 'auto 320px' } : undefined}
+                  >
                     {/* VẼ ĐƯỜNG CHIA PHÂN HỆ NGHỆ THUẬT */}
                     <div className="relative flex items-center gap-3 pt-3 pb-1">
                       <div className="flex items-center gap-2.5 rounded-2xl border border-black/10 dark:border-white/10 bg-white/90 dark:bg-slate-800/90 px-3.5 py-1.5 shadow-xs">
@@ -1841,9 +1847,7 @@ function NewDashboardContent() {
                         const Wrapper = isExternal ? 'a' : Link
                         const extraProps = isExternal
                           ? { target: '_blank', rel: 'noopener noreferrer' }
-                          : item.href.startsWith('/new-sen-ground') || item.href === '/new-setup-courses' || item.href === '/new-setup-course'
-                          ? { prefetch: false }
-                          : {}
+                          : { prefetch: false }
 
                         return (
                           <Wrapper
@@ -2190,7 +2194,9 @@ function NewDashboardContent() {
             </div>
 
             {/* Card 2.5: Thẻ Đổi Mật Khẩu Riêng Biệt (Dưới 2FA, Bảo Mật Cao Cấp) */}
-            <SecurePasswordChangeCard userEmail={userEmail} isDark={isDark} defaultCollapsed={true} />
+            <DeferredSection minHeight={76}>
+              <SecurePasswordChangeCard userEmail={userEmail} isDark={isDark} defaultCollapsed={true} />
+            </DeferredSection>
 
             {/* Card 3: Cài đặt hệ thống & Tiện ích Web */}
             <div className="rounded-[28px] border border-black/10 dark:border-white/10 bg-white/95 dark:bg-slate-900/95 p-5 shadow-sm space-y-4">
@@ -2357,23 +2363,32 @@ function NewDashboardContent() {
           </aside>
         </div>
         </div>
+        )}
       </section>
 
       {/* Modal Điểm Danh Nhận SC & Giữ Chuỗi Học Tập */}
-      <DailyStreakModal
-        isOpen={showDailyStreakModal}
-        onClose={() => setShowDailyStreakModal(false)}
-        userId={userId}
-        currentStreak={streakDays}
-        senCashBalance={senCash}
-        onRewardClaimed={(newBalance, newStreak) => {
-          setSenCash(newBalance)
-          setStreakDays(newStreak)
-        }}
-      />
+      {showDailyStreakModal && (
+        <DailyStreakModal
+          isOpen={showDailyStreakModal}
+          onClose={() => setShowDailyStreakModal(false)}
+          userId={userId}
+          currentStreak={streakDays}
+          senCashBalance={senCash}
+          onRewardClaimed={(newBalance, newStreak) => {
+            setSenCash(newBalance)
+            setStreakDays(newStreak)
+          }}
+        />
+      )}
 
       {/* Modal Bổ Sung Hồ Sơ Học Sinh (Nếu Chưa Có Trường/Lớp) */}
-      <ProfileCompletionModal />
+      {needsProfileCompletion && (
+        <ProfileCompletionModal
+          userId={userId}
+          initialProfile={incompleteProfileData}
+          onCompleted={() => setNeedsProfileCompletion(false)}
+        />
+      )}
 
       {/* Modal Kích Hoạt Sen 2FA (Authenticator TOTP) Trực Tiếp Trong Dashboard */}
       {showMfaEnrollModal && (

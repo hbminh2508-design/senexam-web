@@ -1,10 +1,10 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
-import Script from "next/script";
 import dynamic from "next/dynamic";
 import ClientErrorReporter from "./components/ClientErrorReporter";
 import MobileBatteryManager from "./components/MobileBatteryManager";
 import GlobalCanvasEngine from "./components/GlobalCanvasEngine";
+import AdSenseLoader from "./components/AdSenseLoader";
 import "./globals.css";
 
 // Tách mã SenChat và ExamOrientation thành dynamic chunks để giải phóng hoàn toàn critical rendering path
@@ -85,12 +85,7 @@ export const metadata: Metadata = {
     images: ["/logo.png"],
   },
   icons: {
-    icon: [
-      { url: '/logo.png', sizes: 'any' },
-      { url: '/icon.png', sizes: '192x192', type: 'image/png' },
-    ],
-    shortcut: '/logo.png',
-    apple: '/logo.png',
+    icon: [{ url: '/logo.png', sizes: 'any' }],
   },
 };
 
@@ -109,22 +104,11 @@ export default function RootLayout({
         <link rel="preconnect" href="https://nphryrldlfiuvpuqjovr.supabase.co" crossOrigin="anonymous" />
         <link rel="dns-prefetch" href="https://nphryrldlfiuvpuqjovr.supabase.co" />
 
-        {/* Preconnect candidates tối ưu tải tài nguyên quảng cáo */}
-        <link rel="preconnect" href="https://pagead2.googlesyndication.com" crossOrigin="anonymous" />
+        {/* DNS prefetch nhẹ cho AdSense — không giữ 3 preconnect thừa trên critical path */}
         <link rel="dns-prefetch" href="https://pagead2.googlesyndication.com" />
-        <link rel="preconnect" href="https://ep1.adtrafficquality.google" crossOrigin="anonymous" />
-        <link rel="dns-prefetch" href="https://ep1.adtrafficquality.google" />
-        <link rel="preconnect" href="https://googleads.g.doubleclick.net" crossOrigin="anonymous" />
-        <link rel="dns-prefetch" href="https://googleads.g.doubleclick.net" />
-
-        {/* AdSense được nạp bằng lazyOnload để không chặn render đầu trang */}
-        <Script
-          src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-7774417042006604"
-          crossOrigin="anonymous"
-          strategy="lazyOnload"
-        />
       </head>
       <body className="app-shell min-h-screen flex flex-col bg-background text-foreground">
+        <AdSenseLoader />
         {/* Skip to main content link for Accessibility (Lighthouse 100) */}
         <a
           href="#main-content"

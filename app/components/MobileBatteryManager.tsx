@@ -57,10 +57,11 @@ export default function MobileBatteryManager() {
 
     // 4. Kiểm tra pin qua Battery Status API (hỗ trợ Chrome Android / Samsung Internet)
     let batteryObj: any = null
+    let batteryListener: (() => void) | null = null
     if (typeof navigator !== 'undefined' && 'getBattery' in navigator) {
       ;(navigator as any).getBattery().then((battery: any) => {
         batteryObj = battery
-        const updateBatteryInfo = () => {
+        batteryListener = () => {
           setBatteryLevel(Math.round(battery.level * 100))
           setIsCharging(battery.charging)
 
@@ -70,19 +71,19 @@ export default function MobileBatteryManager() {
           }
         }
 
-        updateBatteryInfo()
-        battery.addEventListener('levelchange', updateBatteryInfo)
-        battery.addEventListener('chargingchange', updateBatteryInfo)
+        batteryListener()
+        battery.addEventListener('levelchange', batteryListener)
+        battery.addEventListener('chargingchange', batteryListener)
       }).catch(() => {})
     }
 
     return () => {
       window.removeEventListener(ECO_MODE_CHANGED_EVENT, handleEcoChange)
       document.removeEventListener('visibilitychange', handleVisibilityChange)
-      if (batteryObj) {
+      if (batteryObj && batteryListener) {
         try {
-          batteryObj.removeEventListener('levelchange', () => {})
-          batteryObj.removeEventListener('chargingchange', () => {})
+          batteryObj.removeEventListener('levelchange', batteryListener)
+          batteryObj.removeEventListener('chargingchange', batteryListener)
         } catch {}
       }
     }

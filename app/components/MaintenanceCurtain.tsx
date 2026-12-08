@@ -41,6 +41,7 @@ export default function MaintenanceCurtain() {
   )
 
   useEffect(() => {
+    if (!isMaintenanceActive) return
     const update = () => {
       const next = Math.max(0, MAINTENANCE_END_MS - Date.now())
       setRemainingMs(next)
@@ -56,9 +57,10 @@ export default function MaintenanceCurtain() {
     }, 1000)
 
     return () => window.clearInterval(timer)
-  }, [])
+  }, [isMaintenanceActive])
 
   useEffect(() => {
+    if (!isMaintenanceActive) return
     let active = true
 
     const checkAdminRole = async () => {
@@ -107,7 +109,7 @@ export default function MaintenanceCurtain() {
       active = false
       authListener?.subscription?.unsubscribe()
     }
-  }, [])
+  }, [isMaintenanceActive])
 
   const shouldShowCurtain =
     isMaintenanceActive && !isAuthRoute && !(isAdmin && isPreviewing)

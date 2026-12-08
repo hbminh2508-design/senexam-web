@@ -3,18 +3,28 @@
 import { supabase } from '@/lib/supabaseClient'
 import { getChatNotificationSettings } from '@/lib/senChatStorage'
 
+export type ChatRequestError = Error & { status?: number }
+
+function createChatRequestError(message: string, status?: number): ChatRequestError {
+  return Object.assign(new Error(message), status !== undefined ? { status } : {})
+}
+
 export async function chatRequest<T>(path: string, body?: object, method = 'POST', expectedUserId?: string): Promise<T> {
   const { data } = await supabase.auth.getSession()
-  if (!data.session) throw new Error('Hãy đăng nhập để sử dụng Sen Chat.')
-  if (expectedUserId && data.session.user.id !== expectedUserId) throw new Error('Tài khoản Sen Chat đã thay đổi.')
+  if (!data.session) throw createChatRequestError('Hãy đăng nhập để sử dụng Sen Chat.', 401)
+  if (expectedUserId && data.session.user.id !== expectedUserId) {
+    throw createChatRequestError('Tài khoản Sen Chat đã thay đổi.', 401)
+  }
   const response = await fetch(`/api/chat/${path}`, {
     method: body ? method : 'GET',
     headers: { Authorization: `Bearer ${data.session.access_token}`, 'Content-Type': 'application/json' },
     ...(body ? { body: JSON.stringify(body) } : {}),
     cache: 'no-store',
   })
-  const result = await response.json()
-  if (!response.ok) throw new Error(result.error || 'Không thể kết nối Sen Chat. Hãy thử lại.')
+  const result = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    throw createChatRequestError(result?.error || 'Không thể kết nối Sen Chat. Hãy thử lại.', response.status)
+  }
   return result
 }
 

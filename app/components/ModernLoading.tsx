@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useEffect } from 'react'
+import Image from 'next/image'
 
 interface ModernLoadingProps {
   themeColor?: string
@@ -43,9 +44,14 @@ export default function ModernLoading({
     >
       <div className="relative flex h-20 w-20 items-center justify-center shrink-0">
         <div className="absolute inset-0 rounded-full bg-gradient-to-tr from-sky-400 via-blue-500 to-indigo-600 opacity-25 blur-md animate-pulse" />
-        <img
+        <Image
           src="/logo.png"
           alt="SenExam Logo"
+          width={64}
+          height={64}
+          sizes="64px"
+          loading="eager"
+          priority
           className="relative h-16 w-16 object-contain drop-shadow-md select-none animate-pulse"
         />
         <div className="absolute inset-0 rounded-full border-2 border-sky-400/40 border-t-sky-500 animate-spin pointer-events-none" style={{ animationDuration: '1.8s' }} />

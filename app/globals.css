@@ -59,6 +59,13 @@
 
 /* Tắt hiệu ứng chuyển động khi người dùng bật "Hiệu ứng chuyển động: Tắt" trong Cài đặt hoặc HĐH */
 [data-motion="off"] *,
+[data-motion="off"] *::before,
+[data-motion="off"] *::after {
+  transition-duration: 0.01ms !important;
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  scroll-behavior: auto !important;
+}
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after {
     transition-duration: 0.01ms !important;
