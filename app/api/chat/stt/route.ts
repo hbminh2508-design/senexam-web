@@ -73,9 +73,9 @@ export async function POST(request: NextRequest) {
       const body = await request.json().catch(() => ({}))
       consentGranted = body.consent === true || body.consent === 'true'
       languageHint = body.language || ''
-      if (body.audioBase64) {
+      if (typeof body.audioBase64 === 'string' && body.audioBase64.length > 0) {
         audioBuffer = Buffer.from(body.audioBase64, 'base64')
-        audioMimeType = body.mimeType || 'audio/webm'
+        audioMimeType = typeof body.mimeType === 'string' ? body.mimeType : 'audio/webm'
       }
     }
 
@@ -94,6 +94,22 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: 'Không tìm thấy dữ liệu âm thanh' },
         { status: 400 }
+      )
+    }
+
+    const normalizedMime = audioMimeType.split(';')[0].trim().toLowerCase()
+    if (!normalizedMime.startsWith('audio/')) {
+      return NextResponse.json(
+        { error: 'Định dạng âm thanh không hợp lệ.' },
+        { status: 400 }
+      )
+    }
+
+    const MAX_INLINE_AUDIO_BYTES = 20 * 1024 * 1024
+    if (audioBuffer.length > MAX_INLINE_AUDIO_BYTES) {
+      return NextResponse.json(
+        { error: 'Đoạn âm thanh vượt quá giới hạn tối đa 20MB để nhận dạng giọng nói.' },
+        { status: 413 }
       )
     }
 

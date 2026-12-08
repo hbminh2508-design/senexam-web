@@ -94,7 +94,11 @@ export async function POST(req: Request) {
         )
       }
     } catch (dbErr: any) {
-      console.warn('Cảnh báo kiểm tra quota cơ sở dữ liệu:', dbErr?.message)
+      console.error('Lỗi kiểm tra quota cơ sở dữ liệu:', dbErr?.message)
+      return NextResponse.json(
+        { error: 'Không thể xác minh hạn mức sử dụng lúc này. Vui lòng thử lại sau.' },
+        { status: 503 }
+      )
     }
 
     // 4. Đóng gói Prompt an toàn: Chống Prompt Injection & Token Budget

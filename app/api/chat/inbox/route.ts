@@ -52,6 +52,11 @@ export async function POST(request: Request) {
       if (typeof body.device !== 'string' || !chatUuid.test(body.device) || !Array.isArray(body.receipts) || body.receipts.length > 30) {
         return fail('Thiết bị không hợp lệ.', 400)
       }
+      for (const entry of body.receipts) {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+          return fail('Danh sách biên nhận không hợp lệ.', 400)
+        }
+      }
       await Promise.all(body.receipts.map(async (entry: { sender?: string; id?: string }) => {
         if (!entry.sender || !chatUuid.test(entry.sender) || !validId(entry.id)) return
         const { error } = await db.from('chat_inbox_deliveries').update({ delivered_at: new Date().toISOString() })

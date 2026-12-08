@@ -46,20 +46,36 @@ export function validateGroupStorageQuota(
   quota: number
   error?: string
 } {
-  const newTotal = (currentGroupUsageBytes || 0) + (newFileSizeBytes || 0)
+  if (
+    typeof currentGroupUsageBytes !== 'number' ||
+    !Number.isFinite(currentGroupUsageBytes) ||
+    currentGroupUsageBytes < 0 ||
+    typeof newFileSizeBytes !== 'number' ||
+    !Number.isFinite(newFileSizeBytes) ||
+    newFileSizeBytes <= 0
+  ) {
+    return {
+      allowed: false,
+      currentUsage: Math.max(0, Number(currentGroupUsageBytes) || 0),
+      newTotal: Math.max(0, Number(currentGroupUsageBytes) || 0),
+      quota: GROUP_STORAGE_QUOTA_BYTES,
+      error: 'Dung lượng tệp hoặc mức sử dụng nhóm không hợp lệ.',
+    }
+  }
+  const newTotal = currentGroupUsageBytes + newFileSizeBytes
   if (newTotal <= GROUP_STORAGE_QUOTA_BYTES) {
     return {
       allowed: true,
-      currentUsage: currentGroupUsageBytes || 0,
+      currentUsage: currentGroupUsageBytes,
       newTotal,
       quota: GROUP_STORAGE_QUOTA_BYTES,
     }
   }
 
-  const remaining = Math.max(0, GROUP_STORAGE_QUOTA_BYTES - (currentGroupUsageBytes || 0))
+  const remaining = Math.max(0, GROUP_STORAGE_QUOTA_BYTES - currentGroupUsageBytes)
   return {
     allowed: false,
-    currentUsage: currentGroupUsageBytes || 0,
+    currentUsage: currentGroupUsageBytes,
     newTotal,
     quota: GROUP_STORAGE_QUOTA_BYTES,
     error: `Dung lượng nhóm đã đạt giới hạn tối đa 15GB (hiện còn ${formatBytes(remaining)} trống, tệp tải lên ${formatBytes(newFileSizeBytes)}). Trưởng nhóm vui lòng dọn dẹp bớt tệp hoặc ảnh video cũ trước khi gửi thêm.`,
@@ -70,8 +86,7 @@ export function validateGroupStorageQuota(
  * Lấy hạn mức kích thước tệp tối đa (bytes) cho hạng gói
  */
 export function getChatFileLimit(planTier: string | null | undefined): number {
-  if (!planTier) return CHAT_FILE_LIMITS.free
-  const normalized = planTier.trim().toLowerCase() as ChatPlanTier
+  const normalized = normalizeChatPlanTier(planTier)
   return CHAT_FILE_LIMITS[normalized] ?? CHAT_FILE_LIMITS.free
 }
 
@@ -105,8 +120,18 @@ export function validateChatFileSize(
   fileSizeBytes: number,
   planTier: string | null | undefined
 ): FileValidationResult {
-  const currentTier = (planTier || 'free').toLowerCase()
+  const currentTier = normalizeChatPlanTier(planTier)
   const limitBytes = getChatFileLimit(currentTier)
+
+  if (typeof fileSizeBytes !== 'number' || !Number.isFinite(fileSizeBytes) || fileSizeBytes <= 0) {
+    return {
+      allowed: false,
+      limitBytes,
+      fileSizeBytes: Number(fileSizeBytes) || 0,
+      currentTier,
+      error: 'Kích thước tệp không hợp lệ.',
+    }
+  }
 
   if (fileSizeBytes <= limitBytes) {
     return {
@@ -133,7 +158,7 @@ export function validateChatFileSize(
 
   const tierDisplayNames: Record<string, string> = {
     free: 'Miễn phí',
-    lite: 'Miễn phí',
+    lite: 'Sen Lite',
     vip: 'Sen VIP',
     sen_one_lite: 'Sen One Lite',
     premium: 'Sen Premium',
@@ -298,18 +323,6 @@ export const CHAT_PLAN_ENTITLEMENTS: Record<ChatPlanTier, ChatPlanEntitlement> =
     maxCallDurationSeconds: null, // Không giới hạn
     maxFileSizeBytes: CHAT_FILE_LIMITS.sen_one,
   },
-}
-
-export function normalizeChatPlanTier(tier: string | null | undefined): ChatPlanTier {
-  if (!tier) return 'free'
-  const raw = String(tier).trim().toLowerCase()
-  if (raw === 'premium+' || raw === 'premium_plus') return 'premium_plus'
-  if (raw === 'one_lite' || raw === 'sen_one_lite') return 'sen_one_lite'
-  if (raw === 'one' || raw === 'sen_one') return 'sen_one'
-  if (raw === 'lite' || raw === 'vip' || raw === 'premium' || raw === 'free') {
-    return raw as ChatPlanTier
-  }
-  return 'free'
 }
 
 export function getPlanEntitlements(tier: string | null | undefined): ChatPlanEntitlement {

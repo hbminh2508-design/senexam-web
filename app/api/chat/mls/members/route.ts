@@ -93,6 +93,21 @@ export async function POST(req: Request) {
 
     const db = getSupabaseAdmin()
 
+    // Kiểm tra quyền thành viên & vai trò quản trị của caller TRƯỚC KHI đọc danh sách thành viên / gói của chủ nhóm
+    const { data: callerMembership } = await db
+      .from('chat_members')
+      .select('role')
+      .eq('conversation_id', conversationId)
+      .eq('user_id', user.id)
+      .maybeSingle()
+
+    if (!callerMembership || (callerMembership.role !== 'owner' && callerMembership.role !== 'admin')) {
+      return NextResponse.json(
+        { error: 'Chỉ chủ nhóm hoặc quản trị viên mới có quyền thêm thành viên' },
+        { status: 403 }
+      )
+    }
+
     // Kiểm tra hạn mức thành viên tối đa theo gói của CHỦ SỞ HỮU nhóm (bao gồm cả chủ nhóm)
     const { data: currentMembers } = await db
       .from('chat_members')

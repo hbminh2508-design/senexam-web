@@ -213,6 +213,11 @@ export default function ChatCallModal({
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const audioContextRef = useRef<AudioContext | null>(null)
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
   const animationFrameRef = useRef<number | null>(null)
   const iceCandidateQueueRef = useRef<RTCIceCandidateInit[]>([])
   const dismissedWarningsRef = useRef<Set<number>>(new Set())
@@ -364,8 +369,10 @@ export default function ChatCallModal({
       if (localVideoRef.current) {
         localVideoRef.current.srcObject = stream
       }
-      startAudioLevelMonitor(stream)
-      refreshMediaDevices()
+      if (mountedRef.current && !ending.current) {
+        startAudioLevelMonitor(stream)
+        refreshMediaDevices()
+      }
       return stream
     } catch (err: any) {
       setErrorBanner(`Không thể truy cập Micro/Camera: ${err?.message || 'Vui lòng cấp quyền thiết bị'}`)
@@ -375,9 +382,11 @@ export default function ChatCallModal({
 
   const cleanupCall = useCallback(() => {
     if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current)
+    animationFrameRef.current = null
     try {
       audioContextRef.current?.close()
     } catch {}
+    audioContextRef.current = null
     disposeMediaStream(localStreamRef.current)
     disposeMediaStream(screenStreamRef.current)
     disposePeerConnection(peerConnectionRef.current)
@@ -387,9 +396,13 @@ export default function ChatCallModal({
     for (const element of groupAudio.current) element.remove()
     groupAudio.current.clear()
     remoteAudioRef.current?.remove()
+    if (remoteAudioRef.current) remoteAudioRef.current.srcObject = null
     remoteAudioRef.current = null
+    if (localVideoRef.current) localVideoRef.current.srcObject = null
+    if (remoteVideoRef.current) remoteVideoRef.current.srcObject = null
     localStreamRef.current = null
     screenStreamRef.current = null
+    remoteStreamRef.current = null
     peerConnectionRef.current = null
   }, [])
 
@@ -467,7 +480,13 @@ export default function ChatCallModal({
         if (state.ended) remoteEnded('Cuộc gọi nhóm đã kết thúc.')
         else if (typeof state.remainingSeconds === 'number') setRemainingSeconds(state.remainingSeconds)
       } catch (reason) {
-        if (!cancelled) setErrorBanner(reason instanceof Error ? reason.message : 'Không thể cập nhật trạng thái gọi nhóm.')
+        if (cancelled) return
+        const msg = reason instanceof Error ? reason.message : ''
+        if (/403|kết thúc|không phải thành viên|không tồn tại/i.test(msg)) {
+          remoteEnded('Cuộc gọi nhóm đã kết thúc.')
+          return
+        }
+        setErrorBanner(msg || 'Không thể cập nhật trạng thái gọi nhóm.')
       }
     }
 
@@ -737,10 +756,12 @@ export default function ChatCallModal({
       const waitForConnection = () => {
         clearTimeout(timeout)
         timeout = setTimeout(() => {
-          if (!peerConnected && !cancelled) {
+          if (!peerConnected && !cancelled && !ending.current) {
+            ending.current = true
             setCallStatus('ended')
             setErrorBanner('Chưa thể thiết lập âm thanh hoặc video. Hãy kiểm tra mạng rồi gọi lại.')
             void chatRequest('call-alerts', { action: 'end', callId: id }).catch(() => {})
+            writeSummary()
             cleanupCall()
           }
         }, 30000)
@@ -762,9 +783,11 @@ export default function ChatCallModal({
             return
           }
           if (call?.state === 'ringing' && Date.parse(call.expiresAt) <= Date.now()) {
+            ending.current = true
             setCallStatus('ended')
             setStatusMessage('Không có người trả lời')
             setErrorBanner('Không có người trả lời.')
+            void chatRequest('call-alerts', { action: 'end', callId: id }).catch(() => {})
             cleanupCall()
             return
           }
@@ -806,7 +829,7 @@ export default function ChatCallModal({
       clearTimeout(timeout)
       clearTimeout(closeTimer)
       if (!ending.current) {
-        if (groupStarted && groupCallId.current) void chatRequest('calls', { action: 'leave', callId: groupCallId.current }).catch(() => {})
+        if (isGroup && groupCallId.current) void chatRequest('calls', { action: 'leave', callId: groupCallId.current }).catch(() => {})
         else if (readyChannel) void chatRequest('call-alerts', { action: 'end', callId: id }).catch(() => {})
       }
       if (readyChannel) void supabase.removeChannel(readyChannel)
@@ -836,13 +859,15 @@ export default function ChatCallModal({
     }
   }
 
+  const isBoardOpen = boardMode !== null
+
   useEffect(() => {
     const room = groupRoomRef.current
     if (!room || !groupMediaReady || callStatus !== 'connected') return
     boardCameraQueue.current = boardCameraQueue.current.then(async () => {
       if (groupRoomRef.current !== room) return
       const participant = room.localParticipant
-      if (showWhiteboard && participant.isCameraEnabled) {
+      if (isBoardOpen && participant.isCameraEnabled) {
         const stream = localStreamRef.current
         const track = stream?.getVideoTracks()[0]
         if (track) {
@@ -854,7 +879,7 @@ export default function ChatCallModal({
         }
         restoreBoardCamera.current = true
         if (groupRoomRef.current === room) setIsCameraOff(true)
-      } else if (!showWhiteboard && restoreBoardCamera.current) {
+      } else if (!isBoardOpen && restoreBoardCamera.current) {
         const camera = await participant.setCameraEnabled(true, {
           facingMode,
           deviceId: selectedVideoIn || undefined,
@@ -871,7 +896,7 @@ export default function ChatCallModal({
     }).catch(() => {
       if (groupRoomRef.current === room) setErrorBanner('Không thể thay đổi camera khi chuyển bảng trắng.')
     })
-  }, [callStatus, facingMode, groupMediaReady, selectedVideoIn, showWhiteboard])
+  }, [callStatus, facingMode, groupMediaReady, selectedVideoIn, isBoardOpen])
 
   const openBoard = (mode: 'shared' | 'private' | null) => {
     if (mode === boardMode) return
@@ -1144,6 +1169,16 @@ export default function ChatCallModal({
   const content = (
     <div
       ref={modalContainerRef}
+      role="dialog"
+      aria-modal="true"
+      aria-label={isGroup ? `Cuộc gọi nhóm ${partnerName}` : `Cuộc gọi với ${partnerName}`}
+      tabIndex={-1}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          if (showParticipantsDrawer) setShowParticipantsDrawer(false)
+          else if (showDeviceDrawer) setShowDeviceDrawer(false)
+        }
+      }}
       onPointerDown={() => {
         const room = groupRoomRef.current
         if (room && !room.canPlaybackAudio) void room.startAudio().catch(() => {})
@@ -1202,6 +1237,7 @@ export default function ChatCallModal({
               </button>
               <button
                 type="button"
+                aria-label="Đổi chế độ xem lưới hoặc người nói"
                 onClick={() => setViewMode((v) => (v === 'gallery' ? 'speaker' : 'gallery'))}
                 className="flex items-center gap-1 rounded-xl bg-white/10 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-white/20 transition"
                 title="Đổi chế độ xem Gallery / Speaker"
@@ -1211,6 +1247,8 @@ export default function ChatCallModal({
               </button>
               <button
                 type="button"
+                aria-label="Danh sách người tham gia"
+                aria-expanded={showParticipantsDrawer}
                 onClick={() => setShowParticipantsDrawer((v) => !v)}
                 className="flex items-center gap-1 rounded-xl bg-white/10 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-white/20 transition"
                 title="Danh sách người tham gia"
@@ -1224,6 +1262,8 @@ export default function ChatCallModal({
           )}
           <button
             type="button"
+            aria-label="Chọn Micro, Loa hoặc Camera"
+            aria-expanded={showDeviceDrawer}
             onClick={() => setShowDeviceDrawer((v) => !v)}
             className="p-2 rounded-xl bg-white/10 text-white hover:bg-white/20 transition"
             title="Chọn Micro / Loa / Camera"
@@ -1232,6 +1272,7 @@ export default function ChatCallModal({
           </button>
           <button
             type="button"
+            aria-label={isFullscreen ? 'Thoát toàn màn hình' : 'Toàn màn hình'}
             onClick={toggleFullscreen}
             className="hidden sm:flex p-2 rounded-xl bg-white/10 text-white hover:bg-white/20 transition"
             title={isFullscreen ? 'Thoát toàn màn hình' : 'Toàn màn hình'}
@@ -1240,6 +1281,7 @@ export default function ChatCallModal({
           </button>
           <button
             type="button"
+            aria-label="Thu nhỏ cuộc gọi"
             onClick={() => setIsMinimized(true)}
             className="p-2 rounded-xl bg-white/10 text-white hover:bg-white/20 transition"
             title="Thu nhỏ để tiếp tục nhắn tin"
@@ -1478,7 +1520,7 @@ export default function ChatCallModal({
               <h4 className="text-xs font-bold uppercase tracking-wider text-sky-300">
                 Thành viên ({groupParticipants.length}/{maxParticipants})
               </h4>
-              <button type="button" onClick={() => setShowParticipantsDrawer(false)} className="text-slate-400 hover:text-white">
+              <button type="button" aria-label="Đóng danh sách thành viên" onClick={() => setShowParticipantsDrawer(false)} className="text-slate-400 hover:text-white">
                 <X className="h-4 w-4" />
               </button>
             </div>
@@ -1506,14 +1548,15 @@ export default function ChatCallModal({
           <aside className="absolute top-3 right-3 z-30 w-80 max-w-[calc(100vw-24px)] rounded-2xl border border-white/15 bg-slate-950/95 p-4 backdrop-blur-xl shadow-2xl space-y-3">
             <div className="flex items-center justify-between pb-2 border-b border-white/10">
               <h4 className="text-xs font-bold uppercase tracking-wider text-sky-300">Thiết bị Âm thanh & Hình ảnh</h4>
-              <button type="button" onClick={() => setShowDeviceDrawer(false)} className="text-slate-400 hover:text-white">
+              <button type="button" aria-label="Đóng cài đặt thiết bị" onClick={() => setShowDeviceDrawer(false)} className="text-slate-400 hover:text-white">
                 <X className="h-4 w-4" />
               </button>
             </div>
             <div className="space-y-2.5 text-xs">
               <div>
-                <label className="block text-slate-400 mb-1">Microphone</label>
+                <label htmlFor="call-audio-in-select" className="block text-slate-400 mb-1">Microphone</label>
                 <select
+                  id="call-audio-in-select"
                   value={selectedAudioIn}
                   onChange={(e) => setSelectedAudioIn(e.target.value)}
                   className="w-full rounded-xl bg-slate-900 border border-white/15 px-2.5 py-2 text-white"
@@ -1527,8 +1570,9 @@ export default function ChatCallModal({
                 </select>
               </div>
               <div>
-                <label className="block text-slate-400 mb-1">Loa / Tai nghe</label>
+                <label htmlFor="call-audio-out-select" className="block text-slate-400 mb-1">Loa / Tai nghe</label>
                 <select
+                  id="call-audio-out-select"
                   value={selectedAudioOut}
                   onChange={(e) => handleSelectAudioOutput(e.target.value)}
                   className="w-full rounded-xl bg-slate-900 border border-white/15 px-2.5 py-2 text-white"
@@ -1542,8 +1586,9 @@ export default function ChatCallModal({
                 </select>
               </div>
               <div>
-                <label className="block text-slate-400 mb-1">Camera</label>
+                <label htmlFor="call-video-in-select" className="block text-slate-400 mb-1">Camera</label>
                 <select
+                  id="call-video-in-select"
                   value={selectedVideoIn}
                   onChange={(e) => setSelectedVideoIn(e.target.value)}
                   className="w-full rounded-xl bg-slate-900 border border-white/15 px-2.5 py-2 text-white"
@@ -1565,6 +1610,7 @@ export default function ChatCallModal({
       <footer className="relative z-20 flex flex-wrap items-center justify-center gap-2.5 sm:gap-3 px-4 py-4 bg-slate-950/75 border-t border-white/10 backdrop-blur-md">
         <button
           type="button"
+          aria-label={isMicMuted ? 'Bật micro' : 'Tắt micro'}
           onClick={toggleMic}
           className={`flex h-12 w-12 items-center justify-center rounded-2xl transition active:scale-95 ${
             isMicMuted
@@ -1579,6 +1625,7 @@ export default function ChatCallModal({
         {/* Nút Bật/Tắt Camera hoặc Chuyển từ Âm thanh -> Video tại chỗ */}
         <button
           type="button"
+          aria-label={activeCallMode === 'voice' ? 'Chuyển sang gọi Video' : isCameraOff ? 'Bật camera' : 'Tắt camera'}
           onClick={toggleCamera}
           className={`flex h-12 px-3.5 items-center justify-center gap-1.5 rounded-2xl transition active:scale-95 text-xs font-bold ${
             activeCallMode === 'voice'
@@ -1604,6 +1651,7 @@ export default function ChatCallModal({
         {activeCallMode === 'video' && (
           <button
             type="button"
+            aria-label="Đổi camera trước hoặc sau"
             onClick={switchCameraFacing}
             className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/10 text-white hover:bg-white/20 border border-white/10 transition active:scale-95"
             title="Đổi camera trước/sau"
@@ -1614,6 +1662,7 @@ export default function ChatCallModal({
 
         <button
           type="button"
+          aria-label={isScreenSharing ? 'Dừng chia sẻ màn hình' : 'Chia sẻ màn hình'}
           onClick={toggleScreenShare}
           className={`flex h-12 w-12 items-center justify-center rounded-2xl transition active:scale-95 ${
             isScreenSharing
@@ -1628,6 +1677,7 @@ export default function ChatCallModal({
         {activeCallMode === 'video' && (
           <button
             type="button"
+            aria-label="Hình trong hình"
             onClick={togglePictureInPicture}
             className="hidden sm:flex h-12 w-12 items-center justify-center rounded-2xl bg-white/10 text-white hover:bg-white/20 border border-white/10 transition active:scale-95"
             title="Picture-in-Picture"
@@ -1638,6 +1688,7 @@ export default function ChatCallModal({
 
         <button
           type="button"
+          aria-label={isGroup ? 'Rời khỏi cuộc gọi' : 'Kết thúc cuộc gọi'}
           onClick={() => handleLeaveOrEndCall(false)}
           className={`flex h-12 px-5 items-center justify-center gap-2 rounded-2xl font-bold text-xs transition active:scale-95 ${SEN_CHAT_THEME.semantic.dangerButton}`}
           title={isGroup ? 'Rời khỏi cuộc gọi' : 'Kết thúc cuộc gọi'}
@@ -1649,6 +1700,7 @@ export default function ChatCallModal({
         {isGroup && (userRole === 'owner' || userRole === 'admin') && (
           <button
             type="button"
+            aria-label="Kết thúc cuộc gọi cho tất cả thành viên"
             onClick={() => handleLeaveOrEndCall(true)}
             className="flex h-12 px-4 items-center justify-center gap-1.5 rounded-2xl bg-rose-800 hover:bg-rose-900 text-white font-bold text-xs border border-rose-400/30 transition active:scale-95"
             title="Kết thúc cuộc gọi cho tất cả thành viên"

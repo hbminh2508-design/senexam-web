@@ -164,9 +164,9 @@ export async function uploadChatAttachment({
   let finalAttachment: Pick<ChatAttachmentUpload, 'id' | 'driveFileId' | 'storageProvider' | 'storagePath' | 'expiresAt'> | null = null
 
   // Phân luồng:
-  // - Nếu là tệp lớn (> 4MB) hoặc không phải ảnh (video, ipa, zip, binary): Upload trực tiếp lên Supabase Storage
-  // - Nếu là ảnh <= 4MB: Tiếp tục gửi qua FormData để xử lý lưu trữ Google Drive API bảo mật
-  const isDirectStorageUpload = !isImage || file.size > 4 * 1024 * 1024
+  // - Nếu là tệp lớn (> 4MB sau mã hóa) hoặc không phải ảnh (video, ipa, zip, binary): Upload trực tiếp lên Supabase Storage
+  // - Nếu là ảnh <= 4MB sau mã hóa: Tiếp tục gửi qua FormData để xử lý lưu trữ Google Drive API bảo mật
+  const isDirectStorageUpload = !isImage || encryptedFileBlob.size > 4 * 1024 * 1024
 
   if (isDirectStorageUpload) {
     setProgress(60)
@@ -356,14 +356,18 @@ export async function uploadChatAttachment({
           signal: signal,
         })
         if (response.ok) break
-        if (response.status === 413 || response.status === 403 || response.status === 401) {
+        if (response.status >= 400 && response.status < 500 && response.status !== 408) {
           break
+        }
+        if (uploadAttempts < maxUploadAttempts) {
+          setStatusText(`Máy chủ tạm bận (${response.status}), đang thử lại lần ${uploadAttempts + 1}/${maxUploadAttempts}...`)
+          await new Promise((r) => setTimeout(r, 1000 * uploadAttempts))
         }
       } catch (fetchErr: any) {
         if (signal.aborted) throw fetchErr
         if (uploadAttempts >= maxUploadAttempts) throw fetchErr
         setStatusText(`Kết nối gián đoạn, đang thử lại lần ${uploadAttempts + 1}/${maxUploadAttempts}...`)
-        await new Promise((r) => setTimeout(r, 1500))
+        await new Promise((r) => setTimeout(r, 1000 * uploadAttempts))
       }
     }
 

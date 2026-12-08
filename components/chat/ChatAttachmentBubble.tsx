@@ -59,11 +59,27 @@ export default function ChatAttachmentBubble({
   isMe = false,
 }: ChatAttachmentBubbleProps) {
   const pendingFile = useRef<Promise<string> | null>(null)
+  const isMountedRef = useRef(true)
   const [decryptedUrl, setDecryptedUrl] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [showExeConfirm, setShowExeConfirm] = useState(false)
   const [showPreviewModal, setShowPreviewModal] = useState(false)
+
+  useEffect(() => {
+    isMountedRef.current = true
+    return () => {
+      isMountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    pendingFile.current = null
+    setDecryptedUrl(null)
+    setError(null)
+    setShowExeConfirm(false)
+    setShowPreviewModal(false)
+  }, [attachmentId, driveFileId, fileKeyBase64])
 
   const handleOpenPreview = async (e?: React.MouseEvent) => {
     if (e) e.stopPropagation()
@@ -179,7 +195,12 @@ export default function ChatAttachmentBubble({
       rawKey,
       isRestricted ? 'application/octet-stream' : mimeType
     )
-    return URL.createObjectURL(blob)
+    const objectUrl = URL.createObjectURL(blob)
+    if (!isMountedRef.current) {
+      URL.revokeObjectURL(objectUrl)
+      throw new Error('Đã hủy tải tệp.')
+    }
+    return objectUrl
   }
 
   // Phát video inline sau khi giải mã
@@ -201,6 +222,7 @@ export default function ChatAttachmentBubble({
   const handleDownload = async (e?: React.MouseEvent) => {
     if (e) e.stopPropagation()
     if (isExe && !showExeConfirm) {
+      setShowPreviewModal(false)
       setShowExeConfirm(true)
       return
     }

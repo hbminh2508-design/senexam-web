@@ -274,6 +274,7 @@ export default function ChatWhiteboard({ callId, userId, room, mode, visible, on
         const offset = last ? `&at=${encodeURIComponent(last.created_at)}&id=${last.id}` : ''
         const { entries: latest } = await chatRequest<{ entries: BoardEntry[] }>(path + offset)
         if (stopped) return
+        setError('')
         latest.forEach((entry) => {
           const local = entries.current.get(entry.id)
           if (local && JSON.stringify(local.item) === JSON.stringify(entry.item)) local.created_at = entry.created_at
@@ -407,7 +408,11 @@ export default function ChatWhiteboard({ callId, userId, room, mode, visible, on
         commitStroke(gesture.stroke)
       } else if (gesture.stroke.sent) publish({ type: 'cancel', id: gesture.stroke.id })
     }
-    if (commit && tool === 'note' && note.trim()) void save({ kind: 'note', at: world(gesture.local), color, text: note.trim() })
+    if (commit && tool === 'note' && note.trim()) {
+      const noteText = note.trim()
+      setNote('')
+      void save({ kind: 'note', at: world(gesture.local), color, text: noteText })
+    }
     scheduleDraw()
   }
   const undo = () => {
@@ -421,7 +426,14 @@ export default function ChatWhiteboard({ callId, userId, room, mode, visible, on
   if (!visible) return null
 
   return (
-    <section aria-label="Bảng trắng cuộc gọi" className={`${expanded ? 'fixed inset-0 z-[10010] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]' : 'absolute inset-2 z-30 rounded-xl'} flex flex-col overflow-hidden bg-white text-slate-900 shadow-xl`}>
+    <section
+      aria-label="Bảng trắng cuộc gọi"
+      role={expanded ? 'dialog' : undefined}
+      aria-modal={expanded || undefined}
+      tabIndex={expanded ? -1 : undefined}
+      onKeyDown={(event) => { if (expanded && event.key === 'Escape') setExpanded(false) }}
+      className={`${expanded ? 'fixed inset-0 z-[10010] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]' : 'absolute inset-2 z-30 rounded-xl'} flex flex-col overflow-hidden bg-white text-slate-900 shadow-xl`}
+    >
       <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-200 p-2">
         <h2 className="mr-1 font-semibold">Bảng trắng</h2>
         <div className="flex gap-1 text-xs" aria-label="Chế độ bảng trắng">

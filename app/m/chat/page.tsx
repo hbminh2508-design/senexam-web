@@ -475,7 +475,7 @@ function MobileChatPageInner() {
       try {
         const { data: sessionData } = await supabase.auth.getSession()
         const token = sessionData.session?.access_token
-        await fetch('/api/chat/mls/members', {
+        const res = await fetch('/api/chat/mls/members', {
           method: 'DELETE',
           headers: {
             'Content-Type': 'application/json',
@@ -487,7 +487,15 @@ function MobileChatPageInner() {
             commitMessage: `mls_commit_leave_${Date.now()}`,
           }),
         })
-      } catch {}
+        if (!res.ok && res.status !== 404) {
+          const data = await res.json().catch(() => null)
+          alert(data?.error || 'Không thể rời nhóm lúc này. Vui lòng thử lại.')
+          return
+        }
+      } catch {
+        alert('Không thể kết nối máy chủ để rời nhóm. Vui lòng thử lại.')
+        return
+      }
 
       deleteLocalConversation(convId)
       clearAllLocalMessages(convId)
@@ -516,7 +524,11 @@ function MobileChatPageInner() {
         showSenAiConfirmModal ||
         showDisappearingSettings ||
         showSafetyModal ||
-        showSetupPinModal
+        showSetupPinModal ||
+        showEmojiPicker ||
+        showAiSuggestions ||
+        showVersionModal ||
+        contextMenu.isOpen
     }
   }, [
     view,
@@ -531,6 +543,10 @@ function MobileChatPageInner() {
     showDisappearingSettings,
     showSafetyModal,
     showSetupPinModal,
+    showEmojiPicker,
+    showAiSuggestions,
+    showVersionModal,
+    contextMenu.isOpen,
   ])
 
   useEffect(() => {
@@ -566,6 +582,14 @@ function MobileChatPageInner() {
   // Lắng nghe sự kiện Back Button từ CapacitorManager
   useEffect(() => {
     const handleBackPressed = () => {
+      if (contextMenu.isOpen) {
+        setContextMenu((prev) => ({ ...prev, isOpen: false }))
+        return
+      }
+      if (showVersionModal) {
+        setShowVersionModal(false)
+        return
+      }
       if (showAttachmentActions) {
         setShowAttachmentActions(false)
         return
@@ -652,6 +676,10 @@ function MobileChatPageInner() {
     showDisappearingSettings,
     showSafetyModal,
     showSetupPinModal,
+    showSettingsModal,
+    showDeviceManagerModal,
+    showVersionModal,
+    contextMenu.isOpen,
   ])
 
   useEffect(() => {
@@ -749,6 +777,10 @@ function MobileChatPageInner() {
       if (event === 'INITIAL_SESSION' && !session) return
       if (!bindSenChatAccount(session?.user.id) || event === 'SIGNED_OUT' || !session) {
         setCurrentUser(null)
+        setConversations([])
+        setMessages([])
+        setSelectedConvId(null)
+        setView('list')
         if (!session) router.replace('/new-idp?returnUrl=' + encodeURIComponent(senChatLoginReturnUrl()))
       }
     })
@@ -877,6 +909,51 @@ function MobileChatPageInner() {
   const activeConversation = useMemo(() => {
     return conversations.find((c) => c.id === selectedConvId) || null
   }, [conversations, selectedConvId])
+
+  const [isPartnerBlocked, setIsPartnerBlocked] = useState(false)
+  const [isPartnerVerified, setIsPartnerVerified] = useState(false)
+
+  useEffect(() => {
+    if (!currentUser?.id || !activeConversation || activeConversation.id === SENAI_STUDIO_CONVERSATION_ID) {
+      setSafetyNumber('')
+      setIsPartnerBlocked(false)
+      setIsPartnerVerified(false)
+      return
+    }
+    const partnerId = activeConversation.partnerId || activeConversation.id
+    setIsPartnerBlocked(!activeConversation.isGroup && isUserBlocked(partnerId))
+    const verifyKey = senChatAccountKey(`senchat_verified_${partnerId}`)
+    setIsPartnerVerified(Boolean(verifyKey && typeof localStorage !== 'undefined' && localStorage.getItem(verifyKey) === 'true'))
+    let alive = true
+    void calculateSafetyNumber(currentUser.id, `ik_${currentUser.id}`, partnerId, `ik_${partnerId}`)
+      .then((res) => { if (alive) setSafetyNumber(res) })
+      .catch(() => {})
+    return () => { alive = false }
+  }, [currentUser?.id, activeConversation?.id, activeConversation?.partnerId, activeConversation?.isGroup])
+
+  const handleToggleBlock = useCallback(async () => {
+    if (!activeConversation || activeConversation.isGroup) return
+    const partnerId = activeConversation.partnerId
+    if (isUserBlocked(partnerId)) {
+      unblockUser(partnerId)
+      setIsPartnerBlocked(false)
+    } else if (confirm(`Bạn có chắc muốn chặn ${activeConversation.partnerName || 'người dùng này'}?`)) {
+      blockUser(partnerId)
+      setIsPartnerBlocked(true)
+      try {
+        const { data: sessionData } = await supabase.auth.getSession()
+        const token = sessionData.session?.access_token
+        await fetch('/api/chat/friend-invitation', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({ action: 'block', targetUserId: partnerId }),
+        })
+      } catch {}
+    }
+  }, [activeConversation])
 
   const enqueueAttachments = (files: File[]) => {
     if (!currentUser || !activeConversation || (!activeConversation.isGroup && isUserBlocked(activeConversation.partnerId))) return
@@ -1599,12 +1676,20 @@ function MobileChatPageInner() {
                 return (
                   <div
                     key={conv.id}
+                    role="button"
+                    tabIndex={0}
                     onClick={() => {
                       if (longPressTriggeredRef.current) {
                         longPressTriggeredRef.current = false
                         return
                       }
                       handleSelectConversation(conv.id)
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        handleSelectConversation(conv.id)
+                      }
                     }}
                     onContextMenu={(e) => {
                       e.preventDefault()
@@ -2076,7 +2161,13 @@ function MobileChatPageInner() {
                 <button
                   key={emoji}
                   type="button"
-                  onClick={() => handleSendMessage(inputText + emoji)}
+                  aria-label={`Chèn biểu cảm ${emoji}`}
+                  onClick={() => {
+                    const nextText = inputText + emoji
+                    setInputText(nextText)
+                    if (selectedConvId) saveConversationDraft(selectedConvId, nextText)
+                    chatInputRef.current?.focus()
+                  }}
                   className="min-h-[44px] min-w-[44px] rounded-xl text-lg flex items-center justify-center hover:bg-black/5 dark:hover:bg-white/5 active:scale-90 transition"
                 >
                   {emoji}
@@ -2232,11 +2323,12 @@ function MobileChatPageInner() {
             }, 100)
           }}
           onRecallMessage={(msgId) => {
-            deleteLocalMessage(activeConversation.id, msgId)
-            setMessages(getLocalMessages(activeConversation.id))
+            void handleRecallMessage(msgId)
           }}
           safetyNumberData={safetyNumber}
+          isPartnerVerified={isPartnerVerified}
           onMarkVerified={(verified) => {
+            setIsPartnerVerified(verified)
             if (activeConversation?.partnerId) {
               const key = senChatAccountKey(`senchat_verified_${activeConversation.partnerId}`)
               if (key) localStorage.setItem(key, String(verified))
@@ -2244,6 +2336,8 @@ function MobileChatPageInner() {
           }}
           disappearingTtl={disappearingTtl}
           onChangeDisappearingTtl={(ttl) => setDisappearingTtl(ttl)}
+          isCurrentBlocked={isPartnerBlocked}
+          onToggleBlock={() => { void handleToggleBlock() }}
           onLeaveGroup={() => {
             if (activeConversation?.id && confirm('Bạn có chắc chắn muốn rời khỏi nhóm này không?')) {
               handleLeaveGroup(activeConversation.id)
@@ -2262,8 +2356,15 @@ function MobileChatPageInner() {
           MODAL: THIẾT LẬP BẢO MẬT ANDROID CAPACITOR & FLAG_SECURE & APP LOCK
           ======================================================================= */}
       {showSecurityModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end animate-in fade-in">
-          <div className="w-full max-h-[85vh] rounded-t-3xl bg-white dark:bg-slate-900 border-t border-black/10 dark:border-white/10 p-5 space-y-4 overflow-y-auto">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Bảo mật Android Capacitor"
+          tabIndex={-1}
+          onKeyDown={(e) => { if (e.key === 'Escape') setShowSecurityModal(false) }}
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end animate-in fade-in"
+        >
+          <div className="w-full max-h-[85vh] rounded-t-3xl bg-white dark:bg-slate-900 border-t border-black/10 dark:border-white/10 p-5 pb-[max(1.25rem,env(safe-area-inset-bottom,1.25rem))] space-y-4 overflow-y-auto">
             <div className="flex items-center justify-between border-b border-black/10 dark:border-white/10 pb-3">
               <div className="flex items-center gap-2">
                 <ShieldCheck className="h-5 w-5 text-sky-500" />
@@ -2271,6 +2372,7 @@ function MobileChatPageInner() {
               </div>
               <button
                 type="button"
+                aria-label="Đóng thiết lập bảo mật"
                 onClick={() => setShowSecurityModal(false)}
                 className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-white"
               >
@@ -2338,7 +2440,19 @@ function MobileChatPageInner() {
           MODAL: CÀI ĐẶT MÃ PIN MỚI
           ======================================================================= */}
       {showSetupPinModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Thiết lập mã PIN khóa ứng dụng"
+          tabIndex={-1}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              setShowSetupPinModal(false)
+              setNewPin('')
+            }
+          }}
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 pb-[max(1rem,env(safe-area-inset-bottom,1rem))] animate-in fade-in"
+        >
           <div className="w-full max-w-xs rounded-3xl bg-white dark:bg-slate-900 border border-black/10 dark:border-white/10 p-5 space-y-4 text-center">
             <div className="w-12 h-12 mx-auto rounded-2xl bg-sky-500/10 text-sky-500 flex items-center justify-center">
               <KeyRound className="h-6 w-6" />
@@ -2352,6 +2466,7 @@ function MobileChatPageInner() {
 
             <input
               type="password"
+              aria-label="Mã PIN gồm 4 đến 6 chữ số"
               maxLength={6}
               placeholder="Nhập 4-6 chữ số..."
               value={newPin}
@@ -2387,8 +2502,7 @@ function MobileChatPageInner() {
         <ChatFriendModal
           isOpen={showFriendModal}
           onClose={() => setShowFriendModal(false)}
-          currentUserId={currentUser?.id || ''}
-          onSelectFriend={openFriendConversation}
+          onStartChatWithUser={openFriendConversation}
         />
       )}
 

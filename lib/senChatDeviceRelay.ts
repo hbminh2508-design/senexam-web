@@ -234,22 +234,39 @@ export function reconcileMessages<T extends { id: string; createdAt?: string; st
           const curr: any = map.get(msg.id)!
           const inc: any = msg
 
-          // Trạng thái ưu tiên trạng thái cao hơn (seen > received > sent > sending)
+          // Trạng thái ưu tiên trạng thái cao hơn (seen > received > sent > failed/sending > waiting_for_device)
           const statusOrder: Record<string, number> = {
-            sending: 1,
-            sent: 2,
-            received: 3,
-            seen: 4,
+            waiting_for_device: 1,
+            sending: 2,
+            failed: 2,
+            sent: 3,
+            received: 4,
+            seen: 5,
           }
           const currScore = statusOrder[curr.status || ''] || 0
           const incScore = statusOrder[inc.status || ''] || 0
-          const resolvedStatus = incScore >= currScore ? (inc.status || curr.status) : curr.status
+          const resolvedStatus =
+            incScore > currScore
+              ? inc.status
+              : incScore < currScore
+                ? curr.status
+                : curr.status === 'failed'
+                  ? curr.status
+                  : (inc.status || curr.status)
           const mergedReactions = mergeMessageReactions(curr, inc)
+          const isDeleted = Boolean(curr.isDeleted || inc.isDeleted)
 
           map.set(msg.id, {
             ...inc,
             ...curr,
             status: resolvedStatus,
+            isDeleted,
+            ...(isDeleted
+              ? {
+                  content: 'Tin nhắn đã được thu hồi',
+                  type: curr.isDeleted ? curr.type : inc.type,
+                }
+              : {}),
             reactions: mergedReactions.reactions,
             reactionEvents: mergedReactions.reactionEvents,
             reactionsUpdatedAt: Math.max(Number(curr.reactionsUpdatedAt || 0), Number(inc.reactionsUpdatedAt || 0)) || undefined,
@@ -346,11 +363,15 @@ export async function relayStreamToServer(data: {
   fileMetadata?: any
   targetDeviceId?: string
   senderId?: string
+  accessToken?: string
 }): Promise<any> {
   const deviceId = getDeviceId()
+  const token = await resolveAccessToken({ accessToken: data.accessToken })
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (token) headers.Authorization = `Bearer ${token}`
   const res = await fetch('/api/chat/sync', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({
       action: 'relay_stream',
       deviceId,
@@ -369,13 +390,17 @@ export async function relayStreamToServer(data: {
 export async function syncMessagesToServer(
   conversationId: string,
   messages: any[],
-  senderId?: string
+  senderId?: string,
+  accessToken?: string
 ): Promise<any> {
   if (!isChatHistoryUnlocked()) return { success: false }
   const deviceId = getDeviceId()
+  const token = await resolveAccessToken({ accessToken })
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (token) headers.Authorization = `Bearer ${token}`
   const res = await fetch('/api/chat/sync', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({
       action: 'sync_messages',
       deviceId,
@@ -768,6 +793,7 @@ export async function checkDeviceSyncStatus(
     }
   } catch {}
 
+  const token = await resolveAccessToken(options)
   let devices: any[] = options?.devices || []
   if (!options?.devices) {
     let fetchOk = false
@@ -775,6 +801,7 @@ export async function checkDeviceSyncStatus(
       if (typeof fetch !== 'undefined') {
         const res = await fetch(`/api/chat/device-management?currentDeviceId=${encodeURIComponent(currDevId)}`, {
           method: 'GET',
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
         })
         if (res.ok) {
           const data = await res.json()
@@ -805,7 +832,6 @@ export async function checkDeviceSyncStatus(
   // Kiểm tra danh sách nhóm/hội thoại trên server so với local
   let serverConvs: any[] | null = Array.isArray(options?.serverConversations) ? options!.serverConversations! : null
   if (!serverConvs && typeof fetch !== 'undefined') {
-    const token = await resolveAccessToken(options)
     if (token) {
       try {
         const convRes = await fetch('/api/chat/mls/group', {
@@ -937,7 +963,7 @@ export async function triggerFullDeviceSync(
       }),
       isChatHistoryUnlocked(userId) ? fetch('/api/chat/sync', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...groupHeaders },
         body: JSON.stringify({
           action: 'pull',
           receiverId: userId,
@@ -956,7 +982,9 @@ export async function triggerFullDeviceSync(
         const groupData = await groupSettled.value.json().catch(() => null)
         if (getSenChatAccount() !== userId) return cancelled
         if (Array.isArray(groupData?.conversations)) {
-          remoteConvs = groupData.conversations
+          remoteConvs = groupData.conversations.filter(
+            (rc: any) => rc && rc.id !== userId && (rc.isGroup || rc.partnerId !== userId)
+          )
           remoteConvsForStatus = remoteConvs
           hasAuthoritativeServerGroups = Boolean(token)
         }
@@ -987,6 +1015,7 @@ export async function triggerFullDeviceSync(
             partnerName: group.partnerName,
             avatarUrl: group.avatarUrl,
             partnerAvatar: group.partnerAvatar,
+            role: group.role || conversation.role,
             groupProfileUpdatedAt: group.updatedAt,
           }
         })
@@ -1019,16 +1048,29 @@ export async function triggerFullDeviceSync(
         syncedMessagesCount = pulledMessages.length
 
         if (pulledMessages.length > 0) {
+          let convs = getLocalConversations()
           const convMap = new Map<string, any[]>()
-          for (const msg of pulledMessages) {
-            const cid = msg.conversationId || msg.conversation_id || (msg.senderId === userId ? msg.receiverId : msg.senderId)
+          for (const rawMsg of pulledMessages) {
+            if (!rawMsg || rawMsg.messageType === 'relay_stream') continue
+            const msg =
+              rawMsg.eventType === 'message_sync' && rawMsg.message && typeof rawMsg.message === 'object'
+                ? rawMsg.message
+                : rawMsg.data && typeof rawMsg.data === 'object' && rawMsg.data.id
+                  ? rawMsg.data
+                  : rawMsg
+            if (!msg || !msg.id) continue
+            const partnerId = msg.senderId === userId ? msg.receiverId : msg.senderId
+            const rawCid = msg.conversationId || msg.conversation_id || partnerId
+            const matchedConv = convs.find(
+              (c: any) => c && (c.id === rawCid || (!c.isGroup && partnerId && c.partnerId === partnerId))
+            )
+            const cid = matchedConv?.id || rawCid
             if (cid) {
               if (!convMap.has(cid)) convMap.set(cid, [])
               convMap.get(cid)!.push(msg)
             }
           }
 
-          let convs = getLocalConversations()
           const discoveredConvs: any[] = []
 
           for (const [cid, msgs] of convMap.entries()) {
@@ -1037,9 +1079,10 @@ export async function triggerFullDeviceSync(
             saveLocalMessages(cid, reconciled)
 
             const exists = convs.some((c: any) => c.id === cid)
-            if (!exists && reconciled.length > 0) {
+            if (!exists && reconciled.length > 0 && cid !== userId) {
               const last = reconciled[reconciled.length - 1]
               const partnerId = last.senderId === userId ? (last.receiverId || cid) : last.senderId
+              if (partnerId === userId) continue
               const partnerName = (last.senderId === userId ? last.receiverName : last.senderName) || 'Người trò chuyện'
               discoveredConvs.push({
                 id: cid,

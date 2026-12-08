@@ -75,7 +75,8 @@ export function deliverLocalMessage(message: SenChatMessage, conversation: SenCh
   if (ongoing) return ongoing
   const save = (status: SenChatMessage['status']) => {
     if (getSenChatAccount() !== message.senderId) return
-    saveLocalMessage(conversation.id, { ...message, status })
+    const latest = getLocalMessages(conversation.id).find((item) => item.id === message.id) || message
+    saveLocalMessage(conversation.id, { ...latest, status })
     window.dispatchEvent(new CustomEvent('sen-chat-update', { detail: conversation.id }))
   }
   if (message.status !== 'waiting_for_device') save('sending')
@@ -143,70 +144,83 @@ export function startChatCall(conversation: SenChatConversation, mode: 'voice' |
 
 export async function pullChatInbox(userId: string, activeConversation: string | null) {
   const device = await registerInboxDevice(userId)
-  const { deliveries } = await chatRequest<{ deliveries: Delivery[] }>('inbox?device=' + device.id, undefined, 'GET', userId)
-  if ((await supabase.auth.getSession()).data.session?.user.id !== userId) return []
   const stored: { id: string; conversation: string }[] = []
-  const receipts: { sender: string; id: string }[] = []
-  for (const delivery of deliveries) {
-    const { sender_id: sender, message_id: id, chat_inbox_messages: encrypted } = delivery
-    const receipt = { sender, id }
-    if (isUserBlocked(sender)) { receipts.push(receipt); continue }
-    const key = encrypted.group_id || sender
-    const existing = getChatConversation(key)
-    const conversationId = existing?.id || key
-    if (getSenChatAccount() !== userId) return []
-    if (getLocalMessages(conversationId).some((message) => message.id === id)) { receipts.push(receipt); continue }
-    let incoming: SenChatMessage
-    try {
-      const context = messageContext(sender, id, encrypted.group_id)
-      const plaintext = await openInboxPayload(encrypted, delivery, device.privateKey, context, userId, device.id)
-      incoming = JSON.parse(plaintext) as SenChatMessage
-      if (incoming.id !== id || incoming.senderId !== sender || typeof incoming.content !== 'string' ||
-        !['text', 'image', 'file', 'audio', 'video', 'like', 'system'].includes(incoming.type)) throw new Error('Tin nhắn không hợp lệ')
-      incoming.content = await decompressChatMessage(incoming.content)
-    } catch {
-      receipts.push(receipt) // Malformed ciphertext must not block newer deliveries.
-      continue
-    }
-    if (getLocalMessages(conversationId).some((message) => message.id === id)) { receipts.push(receipt); continue }
-    if (getSenChatAccount() !== userId) return []
-    if (incoming.reactionUpdate) {
-      const { messageId, emoji, count, updatedAt } = incoming.reactionUpdate
-      if (typeof messageId === 'string' && messageId.length <= 100 && typeof emoji === 'string' && emoji.length <= 24 &&
-        /[\p{Extended_Pictographic}\p{Regional_Indicator}]/u.test(emoji) &&
-        Number.isInteger(count) && count >= 0 && count <= 99 && Number.isSafeInteger(updatedAt) && updatedAt <= Date.now() + 300000) {
-        if (getLocalMessages(conversationId).some((message) => message.id === messageId)) {
-          applyChatReaction(conversationId, messageId, sender, { emoji, count, updatedAt })
-          window.dispatchEvent(new CustomEvent('sen-chat-update', { detail: conversationId }))
-        } else {
-          try {
-            delayedReactions((current) => [...current, { key, messageId, sender, emoji, count, updatedAt }])
-          } catch { continue }
-        }
+
+  for (let page = 0; page < 20; page++) {
+    const { deliveries } = await chatRequest<{ deliveries: Delivery[] }>('inbox?device=' + device.id, undefined, 'GET', userId)
+    if ((await supabase.auth.getSession()).data.session?.user.id !== userId) return stored
+    if (!Array.isArray(deliveries) || deliveries.length === 0) break
+
+    const receipts: { sender: string; id: string }[] = []
+    for (const delivery of deliveries) {
+      const { sender_id: sender, message_id: id, chat_inbox_messages: encrypted } = delivery
+      const receipt = { sender, id }
+      if (isUserBlocked(sender)) { receipts.push(receipt); continue }
+      const key = encrypted.group_id || sender
+      const existing = getChatConversation(key)
+      const conversationId = existing?.id || key
+      if (getSenChatAccount() !== userId) return stored
+      if (getLocalMessages(conversationId).some((message) => message.id === id)) { receipts.push(receipt); continue }
+      let incoming: SenChatMessage
+      try {
+        const context = messageContext(sender, id, encrypted.group_id)
+        const plaintext = await openInboxPayload(encrypted, delivery, device.privateKey, context, userId, device.id)
+        incoming = JSON.parse(plaintext) as SenChatMessage
+        if (incoming.id !== id || incoming.senderId !== sender || typeof incoming.content !== 'string' ||
+          !['text', 'image', 'file', 'audio', 'video', 'like', 'system'].includes(incoming.type)) throw new Error('Tin nhắn không hợp lệ')
+        incoming.content = await decompressChatMessage(incoming.content)
+      } catch {
+        receipts.push(receipt) // Malformed ciphertext must not block newer deliveries.
+        continue
       }
+      if (getLocalMessages(conversationId).some((message) => message.id === id)) { receipts.push(receipt); continue }
+      if (getSenChatAccount() !== userId) return stored
+      if (incoming.reactionUpdate) {
+        const { messageId, emoji, count, updatedAt } = incoming.reactionUpdate
+        if (typeof messageId === 'string' && messageId.length <= 100 && typeof emoji === 'string' && emoji.length <= 24 &&
+          /[\p{Extended_Pictographic}\p{Regional_Indicator}]/u.test(emoji) &&
+          Number.isInteger(count) && count >= 0 && count <= 99 && Number.isSafeInteger(updatedAt) && updatedAt <= Date.now() + 300000) {
+          if (getLocalMessages(conversationId).some((message) => message.id === messageId)) {
+            applyChatReaction(conversationId, messageId, sender, { emoji, count, updatedAt })
+            window.dispatchEvent(new CustomEvent('sen-chat-update', { detail: conversationId }))
+          } else {
+            try {
+              delayedReactions((current) => [...current, { key, messageId, sender, emoji, count, updatedAt }])
+            } catch { continue }
+          }
+        }
+        receipts.push(receipt)
+        continue
+      }
+      const conversation: SenChatConversation = existing || {
+        id: conversationId, partnerId: key, partnerName: encrypted.group_id ? 'Nhóm Sen Chat' : incoming.senderName || 'Bạn bè',
+        partnerIdentifier: key, unreadCount: 0, updatedAt: Date.now(), isGroup: Boolean(encrypted.group_id),
+      }
+      const open = activeConversation === conversationId || activeConversation === key
+      saveLocalConversation({ ...conversation, unreadCount: open ? 0 : conversation.unreadCount + 1 })
+      saveLocalMessage(conversationId, {
+        ...incoming, conversationId, senderId: sender, receiverId: userId, createdAt: encrypted.created_at, status: 'received',
+      })
+      try {
+        delayedReactions((current) => current.filter((reaction) => {
+          if (reaction.key !== key || reaction.messageId !== id) return true
+          applyChatReaction(conversationId, id, reaction.sender, reaction)
+          return false
+        }))
+      } catch {}
+      window.dispatchEvent(new CustomEvent('sen-chat-update', { detail: conversationId }))
+      stored.push({ id, conversation: key })
       receipts.push(receipt)
-      continue
     }
-    const conversation: SenChatConversation = existing || {
-      id: conversationId, partnerId: key, partnerName: encrypted.group_id ? 'Nhóm Sen Chat' : incoming.senderName || 'Bạn bè',
-      partnerIdentifier: key, unreadCount: 0, updatedAt: Date.now(), isGroup: Boolean(encrypted.group_id),
-    }
-    const open = activeConversation === conversationId || activeConversation === key
-    saveLocalConversation({ ...conversation, unreadCount: open ? 0 : conversation.unreadCount + 1 })
-    saveLocalMessage(conversationId, {
-      ...incoming, conversationId, senderId: sender, receiverId: userId, createdAt: encrypted.created_at, status: 'received',
-    })
+
+    if (!receipts.length) break
     try {
-      delayedReactions((current) => current.filter((reaction) => {
-        if (reaction.key !== key || reaction.messageId !== id) return true
-        applyChatReaction(conversationId, id, reaction.sender, reaction)
-        return false
-      }))
-    } catch {}
-    window.dispatchEvent(new CustomEvent('sen-chat-update', { detail: conversationId }))
-    stored.push({ id, conversation: key })
-    receipts.push(receipt)
+      await chatRequest('inbox', { action: 'ack', device: device.id, receipts }, 'POST', userId)
+    } catch {
+      break
+    }
+    if (deliveries.length < 30) break
   }
-  if (receipts.length) await chatRequest('inbox', { action: 'ack', device: device.id, receipts }, 'POST', userId).catch(() => {})
+
   return stored
 }

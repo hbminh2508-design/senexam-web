@@ -138,6 +138,33 @@ export async function POST(request: NextRequest) {
 
     // 2. Chấp nhận, Từ chối, Chặn (truyền p_caller_id cho service_role)
     if (['accept', 'reject', 'block'].includes(action)) {
+      // Bảo vệ chống tự chấp nhận lời mời do chính mình gửi (bug nhánh OR trong SQL RPC)
+      if (action === 'accept') {
+        const { data: incomingInvite } = await supabaseAdmin
+          .from('chat_friendships')
+          .select('id')
+          .eq('user_id', targetUserId)
+          .eq('friend_id', user.id)
+          .eq('status', 'pending')
+          .maybeSingle()
+
+        if (!incomingInvite) {
+          return NextResponse.json(
+            { error: 'Không tìm thấy lời mời kết bạn hợp lệ gửi tới bạn.' },
+            { status: 403 }
+          )
+        }
+      }
+
+      if (action === 'block') {
+        // Xóa quan hệ chiều ngược lại để tránh 2 dòng accepted + blocked cùng tồn tại
+        await supabaseAdmin
+          .from('chat_friendships')
+          .delete()
+          .eq('user_id', targetUserId)
+          .eq('friend_id', user.id)
+      }
+
       const { data, error } = await supabaseAdmin.rpc('respond_friend_invitation', {
         p_sender_id: targetUserId,
         p_action: action,

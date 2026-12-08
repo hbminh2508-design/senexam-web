@@ -52,7 +52,9 @@ export function useSenChatConversationLink(
       if (legacyTarget && legacyTarget !== selected?.id && legacyTarget !== selected?.partnerId) return
       if (!code && !linkPath.test(url.pathname)) return
       const onChatHost = url.hostname === 'chat.senexam.me'
-      url.pathname = code ? (onChatHost ? '/e2ee/' : '/chat/e2ee/') + code : '/chat'
+      const isMobile = url.pathname === '/m/chat' || url.pathname.startsWith('/m/chat/')
+      const basePath = isMobile ? '/m/chat' : onChatHost ? '' : '/chat'
+      url.pathname = code ? `${basePath}/e2ee/${code}` : (basePath || '/')
       url.searchParams.delete('conversation')
       if (url.href !== location.href) history.replaceState(null, '', url)
     }
@@ -62,5 +64,6 @@ export function useSenChatConversationLink(
 }
 
 export function senChatLoginReturnUrl() {
-  return (linkPath.test(location.pathname) ? location.pathname : '/chat') + location.search
+  const defaultPath = location.pathname === '/m/chat' || location.pathname.startsWith('/m/chat/') ? '/m/chat' : '/chat'
+  return (linkPath.test(location.pathname) ? location.pathname : defaultPath) + location.search
 }

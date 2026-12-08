@@ -25,10 +25,39 @@ export async function POST(request: NextRequest) {
     })
 
     if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+    if (!data?.success) {
+      return NextResponse.json(
+        { error: data?.error || 'Không có quyền thu hồi tin nhắn này.', success: false },
+        { status: 403 }
+      )
+    }
 
-    // ĐẶC TẢ P4: Khi tin nhắn bị thu hồi, xóa luôn file tương ứng trên Google Drive
-    if (data?.drive_file_ids && Array.isArray(data.drive_file_ids) && data.drive_file_ids.length > 0) {
-      const driveIdsToDelete = data.drive_file_ids.filter((id: string) => id && !id.startsWith('supabase:'))
+    // Dọn dẹp soft-delete metadata và file đính kèm gắn với tin nhắn đã thu hồi
+    const { data: msgAttachments } = await supabaseAdmin
+      .from('chat_attachments')
+      .select('id, drive_file_id, storage_path')
+      .eq('message_id', messageId)
+      .eq('is_deleted', false)
+
+    if (Array.isArray(msgAttachments) && msgAttachments.length > 0) {
+      await supabaseAdmin
+        .from('chat_attachments')
+        .update({ is_deleted: true, deleted_at: new Date().toISOString() })
+        .in('id', msgAttachments.map((a: { id: string }) => a.id))
+    }
+
+    const combinedIds = new Set<string>(
+      Array.isArray(data?.drive_file_ids) ? data.drive_file_ids.filter(Boolean) : []
+    )
+    for (const att of msgAttachments || []) {
+      if (att.drive_file_id) combinedIds.add(att.drive_file_id)
+      if (att.storage_path) combinedIds.add(`supabase:${att.storage_path}`)
+    }
+
+    // ĐẶC TẢ P4: Khi tin nhắn bị thu hồi, xóa luôn file tương ứng trên Google Drive / Storage
+    if (combinedIds.size > 0) {
+      const allIds = Array.from(combinedIds)
+      const driveIdsToDelete = allIds.filter((id: string) => id && !id.startsWith('supabase:'))
       if (driveIdsToDelete.length > 0) {
         deleteDriveFilesBatch(driveIdsToDelete).catch((delErr) => {
           console.error('[SEN_CHAT_RECALL] Lỗi khi dọn dẹp file Drive thu hồi:', delErr)
@@ -36,7 +65,7 @@ export async function POST(request: NextRequest) {
       }
 
       // Xóa tệp trên Supabase Storage nếu có
-      const supabasePaths = data.drive_file_ids
+      const supabasePaths = allIds
         .filter((id: string) => id && id.startsWith('supabase:'))
         .map((id: string) => id.replace(/^supabase:/, ''))
       if (supabasePaths.length > 0) {

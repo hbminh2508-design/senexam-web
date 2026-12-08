@@ -1,7 +1,7 @@
 'use client'
 
 import ChatGroupAvatar from '@/components/chat/ChatGroupAvatar'
-import React, { useState, useMemo } from 'react'
+import React, { useState, useMemo, useRef, useEffect } from 'react'
 import {
   X,
   Search,
@@ -157,10 +157,13 @@ export default function ChatInfoDrawer({
   }, [messages, localSearch])
 
   // Sao chép link
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => { if (copyTimerRef.current) clearTimeout(copyTimerRef.current) }, [])
   const handleCopyLink = (url: string) => {
     navigator.clipboard?.writeText(url)
     setCopiedLink(url)
-    setTimeout(() => setCopiedLink(null), 2000)
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+    copyTimerRef.current = setTimeout(() => setCopiedLink(null), 2000)
   }
 
   // Tải tệp xuống
@@ -512,11 +515,12 @@ export default function ChatInfoDrawer({
                         >
                           <Download className="h-4 w-4" />
                         </button>
-                        {onRecallMessage && (
+                        {onRecallMessage && msg.senderId === currentUserId && (
                           <button
                             type="button"
                             onClick={() => onRecallMessage(msg.id)}
                             title="Xóa / Thu hồi"
+                            aria-label="Thu hồi tệp"
                             className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/30"
                           >
                             <Trash2 className="h-4 w-4" />

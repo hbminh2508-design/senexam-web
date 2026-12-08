@@ -113,6 +113,8 @@ export default function ChatMlsGroupModal({
     }
   }
 
+  const loadSeqRef = useRef(0)
+
   // Tải danh sách thành viên khi mở modal quản lý
   useEffect(() => {
     if (isOpen && conversationId && !isCreatingNew) {
@@ -124,12 +126,14 @@ export default function ChatMlsGroupModal({
 
   const loadMembers = async () => {
     if (!conversationId) return
+    const seq = ++loadSeqRef.current
     setIsLoading(true)
     setErrorMsg(null)
     try {
       const headers = await getAuthHeaders()
       const res = await fetch(`/api/chat/mls/members?conversationId=${conversationId}`, { headers })
       const data = await res.json()
+      if (seq !== loadSeqRef.current) return
       if (data.success) {
         setMembers(data.members || [])
         setMyRole(data.myRole || 'member')
@@ -141,6 +145,7 @@ export default function ChatMlsGroupModal({
       try {
         const storageRes = await fetch(`/api/chat/group/storage?conversationId=${conversationId}`, { headers })
         const storageData = await storageRes.json()
+        if (seq !== loadSeqRef.current) return
         if (storageData.success) {
           setGroupStorage({
             usedBytes: storageData.usedBytes,
@@ -152,9 +157,9 @@ export default function ChatMlsGroupModal({
         }
       } catch {}
     } catch (e: any) {
-      setErrorMsg(e.message || 'Lỗi kết nối')
+      if (seq === loadSeqRef.current) setErrorMsg(e.message || 'Lỗi kết nối')
     } finally {
-      setIsLoading(false)
+      if (seq === loadSeqRef.current) setIsLoading(false)
     }
   }
 
@@ -285,17 +290,15 @@ export default function ChatMlsGroupModal({
 
       // Lấy public KeyPackage của thành viên cần thêm
       let targetKpData: any = null
-      try {
-        const kpRes = await fetch(`/api/chat/mls/key-package?email=${encodeURIComponent(targetEmail)}`, { headers })
-        const kpJson = await kpRes.json()
-        if (kpJson.success && kpJson.keyPackage?.key_package_data) {
-          targetKpData = kpJson.keyPackage.key_package_data
-        }
-      } catch {}
+      const kpRes = await fetch(`/api/chat/mls/key-package?email=${encodeURIComponent(targetEmail)}`, { headers })
+      const kpJson = await kpRes.json().catch(() => null)
+      if (kpRes.ok && kpJson?.success && kpJson.keyPackage?.key_package_data) {
+        targetKpData = kpJson.keyPackage.key_package_data
+      }
 
       if (!targetKpData) {
-        const generatedKp = await generateMlsKeyPackage(targetEmail)
-        targetKpData = generatedKp.serializedPublic
+        setErrorMsg('Người dùng chưa kích hoạt MLS KeyPackage trên thiết bị hoặc không thuộc mạng lưới liên hệ của bạn.')
+        return
       }
 
       // Tải MLS Group State hiện tại để tạo Commit xoay khóa và Welcome message
@@ -304,6 +307,7 @@ export default function ChatMlsGroupModal({
       let welcomeMessage = `mls_welcome_${Date.now()}`
       let newEpoch = Date.now()
       let ratchetTree = ''
+      let pendingSerializedState: string | null = null
 
       if (localState) {
         try {
@@ -312,7 +316,7 @@ export default function ChatMlsGroupModal({
           welcomeMessage = addRes.welcomeSerialized
           newEpoch = addRes.newEpoch
           ratchetTree = addRes.ratchetTreeSerialized
-          await saveLocalMlsGroupState(conversationId, serializeMls(addRes.newState), addRes.newEpoch)
+          pendingSerializedState = serializeMls(addRes.newState)
         } catch (mlsErr) {
           console.warn('MLS cryptographic commit creation fallback:', mlsErr)
         }
@@ -332,6 +336,9 @@ export default function ChatMlsGroupModal({
       })
       const data = await res.json()
       if (data.success) {
+        if (pendingSerializedState) {
+          await saveLocalMlsGroupState(conversationId, pendingSerializedState, newEpoch)
+        }
         setSuccessMsg(`Đã thêm ${data.full_name || targetEmail} vào nhóm!`)
         setEmailInput('')
         loadMembers()
@@ -363,7 +370,8 @@ export default function ChatMlsGroupModal({
       let newEpoch = Math.floor(Date.now() / 1000)
       let ratchetTree = ''
 
-      // Xoay khóa MLS qua Remove Proposal & Commit
+      // Xoay khóa MLS qua Remove Proposal & Commit (chỉ lưu sau khi máy chủ xác nhận)
+      let pendingSerializedState: string | null = null
       const localState = await getLocalMlsGroupState(conversationId)
       if (localState && targetEmail) {
         try {
@@ -373,7 +381,7 @@ export default function ChatMlsGroupModal({
             commitMessage = removeRes.commitSerialized
             newEpoch = removeRes.newEpoch
             ratchetTree = removeRes.ratchetTreeSerialized
-            await saveLocalMlsGroupState(conversationId, serializeMls(removeRes.newState), removeRes.newEpoch)
+            pendingSerializedState = serializeMls(removeRes.newState)
           }
         } catch (mlsErr) {
           console.warn('MLS cryptographic removal commit fallback:', mlsErr)
@@ -393,6 +401,9 @@ export default function ChatMlsGroupModal({
       })
       const data = await res.json()
       if (data.success) {
+        if (pendingSerializedState && !isSelf) {
+          await saveLocalMlsGroupState(conversationId, pendingSerializedState, newEpoch)
+        }
         if (isSelf) {
           deleteLocalConversation(conversationId)
           clearAllLocalMessages(conversationId)

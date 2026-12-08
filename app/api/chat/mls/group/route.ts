@@ -172,15 +172,25 @@ export async function PATCH(req: Request) {
   const operation = body.operation || 'edit'
   if (!['edit', 'delete', 'transfer'].includes(operation)) return NextResponse.json({ error: 'Thao tác không hợp lệ.' }, { status: 400 })
   const title = typeof body.title === 'string' ? body.title.trim() : ''
+  const hasAvatarUrl = body.avatarUrl !== undefined
   const avatar = typeof body.avatarUrl === 'string' ? body.avatarUrl.trim() : ''
-  if (operation === 'edit' && (!title || title.length > 100 || !validGroupAvatar(avatar))) {
+  if (operation === 'edit' && (!title || title.length > 100 || (hasAvatarUrl && !validGroupAvatar(avatar)))) {
     return NextResponse.json({ error: 'Tên nhóm hoặc ảnh nhóm không hợp lệ.' }, { status: 400 })
   }
   if (operation === 'transfer' && !validId(body.successor)) return NextResponse.json({ error: 'Hãy chọn thành viên nhận quyền.' }, { status: 400 })
   const db = getSupabaseAdmin() as import('@supabase/supabase-js').SupabaseClient
+  let preservedAvatar: string | null = avatar || null
+  if (operation === 'edit' && !hasAvatarUrl) {
+    const { data: currentGroup } = await db
+      .from('chat_conversations')
+      .select('avatar_url')
+      .eq('id', body.conversationId)
+      .maybeSingle()
+    preservedAvatar = currentGroup?.avatar_url || null
+  }
   const { data, error } = await db.rpc('sen_chat_change_group', {
     group_id: body.conversationId, actor: user.id, operation, successor: body.successor || null,
-    title_value: title || null, avatar_value: avatar || null,
+    title_value: title || null, avatar_value: preservedAvatar,
   })
   if (error || !data?.success) return NextResponse.json({ error: data?.error || 'Không thể lưu thay đổi của nhóm.' }, { status: error ? 503 : 403 })
   return NextResponse.json(data)

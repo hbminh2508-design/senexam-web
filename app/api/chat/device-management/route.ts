@@ -50,13 +50,14 @@ export async function GET(request: NextRequest) {
     const currentDeviceId = request.nextUrl.searchParams.get('currentDeviceId')
     const supabaseAdmin = getSupabaseAdmin()
 
-    // Cập nhật thời điểm hoạt động nếu có currentDeviceId
+    // Cập nhật thời điểm hoạt động chỉ cho thiết bị đang còn hiệu lực (không tự mở khóa thiết bị đã bị thu hồi)
     if (currentDeviceId) {
       await supabaseAdmin
         .from('chat_devices')
-        .update({ last_seen_at: new Date().toISOString(), is_active: true })
+        .update({ last_seen_at: new Date().toISOString() })
         .eq('user_id', user.id)
         .eq('device_id', currentDeviceId)
+        .eq('is_active', true)
     }
 
     const { data: devices, error } = await supabaseAdmin
@@ -97,13 +98,22 @@ export async function POST(request: NextRequest) {
       })
 
       if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+
+      // Dọn thêm bản ghi thiết bị nhận hộp thư E2EE để thiết bị bị thu hồi ngừng nhận tin nhắn mới ngay lập tức
+      await (supabaseAdmin as any)
+        .from('chat_inbox_devices')
+        .delete()
+        .eq('user_id', user.id)
+        .eq('device_id', deviceId)
+
       return NextResponse.json(data || { success: true })
     }
 
     // Hành động: Đăng ký thiết bị hiện tại (Register / Upsert)
     const ua = request.headers.get('user-agent') || ''
     const detected = detectPlatformAndName(ua)
-    const platform = body?.platform || detected.platform
+    const allowedPlatforms = ['web', 'android', 'ios', 'desktop'] as const
+    const platform = allowedPlatforms.includes(body?.platform) ? body.platform : detected.platform
     const deviceName = body?.deviceName || detected.deviceName
     const identityKey = body?.identityKey || `ik_${user.id}_${deviceId}`
     const registrationId = Number(body?.registrationId) || (Math.floor(Math.random() * 16380) + 1)

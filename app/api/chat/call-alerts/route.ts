@@ -72,6 +72,21 @@ export async function POST(request: Request) {
         if (!data) return Response.json({ error: 'Cuộc gọi nhóm đã kết thúc' }, { status: 409 })
         mode = data.call_type
       }
+      if (!group) {
+        const { data: existingDirectCall } = await db
+          .from('chat_call_invitations')
+          .select('caller_id, recipient_id')
+          .eq('call_id', callId)
+          .limit(1)
+          .maybeSingle()
+
+        if (
+          existingDirectCall &&
+          (existingDirectCall.caller_id !== user.id || existingDirectCall.recipient_id !== recipient)
+        ) {
+          return Response.json({ error: 'Mã cuộc gọi đã được sử dụng.' }, { status: 409 })
+        }
+      }
       const { data: recent, error: rateError } = await db.from('chat_call_invitations')
         .select('call_id').eq('caller_id', user.id).neq('call_id', callId)
         .gte('created_at', new Date(Date.now() - 60000).toISOString()).limit(1000)

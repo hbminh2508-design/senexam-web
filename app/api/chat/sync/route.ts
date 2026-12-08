@@ -1,5 +1,7 @@
+import crypto from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { getSupabaseAdmin, getUserFromRequest } from '@/lib/supabaseAdmin'
+import { chatAudience, chatUuid } from '@/lib/senChatAlertsServer'
 import { supabase as publicSupabase } from '@/lib/supabaseClient'
 
 export const dynamic = 'force-dynamic'
@@ -91,37 +93,77 @@ export async function GET(request: Request) {
   }
 }
 
+function sanitizeSyncSearchQuery(rawQuery: unknown): string {
+  return String(rawQuery || '')
+    .replace(/[,().%*_\\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80)
+}
+
+async function authorizeDirectOrGroupTarget(db: any, senderId: string, rawTarget: string): Promise<string | null> {
+  const target = rawTarget.trim().toLowerCase()
+  if (!target || target === senderId.toLowerCase()) return target
+  if (chatUuid.test(target)) {
+    const groupAudience = await chatAudience(senderId, target).catch(() => [])
+    if (groupAudience.length > 0) return target
+    const directAudience = await chatAudience(senderId, '', target).catch(() => [])
+    if (directAudience.length > 0) return target
+    // Allow if caller is a member of an empty newly-created group they own
+    const { data: selfMember } = await db
+      .from('chat_members')
+      .select('user_id')
+      .eq('conversation_id', target)
+      .eq('user_id', senderId)
+      .maybeSingle()
+    if (selfMember) return target
+    return null
+  }
+  return null
+}
+
 export async function POST(request: Request) {
   try {
+    const user = await getUserFromRequest(request)
+    if (!user) {
+      return NextResponse.json({ error: 'Chưa xác thực người dùng' }, { status: 401 })
+    }
+
     const body = await request.json().catch(() => null)
     if (!body) {
       return NextResponse.json({ error: 'Dữ liệu không hợp lệ' }, { status: 400 })
     }
 
-    const { action = 'pull', receiverId, senderId, senderName, deviceId, message, query, payload, syncCode } = body
+    const { action = 'pull', receiverId, deviceId, message, query, payload, syncCode } = body
     const db = getDb()
+    const userIdLower = user.id.toLowerCase()
+    const userEmailLower = (user.email || '').trim().toLowerCase()
 
-    // 1. TÌM KIẾM BẠN BÈ / ĐỐI TÁC TRÒ CHUYỆN (Qua SĐT, Gmail, hoặc Họ tên)
+    // 1. TÌM KIẾM BẠN BÈ / ĐỐI TÁC TRÒ CHUYỆN (chỉ trả về thông tin công khai tối thiểu, không lộ SĐT người lạ)
     if (action === 'search_user') {
-      const q = (query || '').toString().trim()
+      const q = sanitizeSyncSearchQuery(query)
       if (!q || q.length < 2) {
         return NextResponse.json({ users: [] })
       }
 
       try {
-        const { data: users, error } = await db
+        const isExactEmail = q.includes('@') && q.includes('.')
+        const builder = db
           .from('profiles')
-          .select('id, full_name, email, phone_number, phone, avatar_url, school, class_name')
-          .or(`email.ilike.%${q}%,phone_number.ilike.%${q}%,phone.ilike.%${q}%,full_name.ilike.%${q}%`)
+          .select('id, full_name, email, avatar_url, school, class_name')
+          .neq('id', user.id)
           .limit(10)
+
+        const { data: users, error } = isExactEmail
+          ? await builder.eq('email', q.toLowerCase())
+          : await builder.or(`email.ilike.%${q}%,full_name.ilike.%${q}%`)
 
         if (!error && users) {
           const formatted = users.map((u: any) => ({
             id: u.id,
             name: u.full_name || 'Người dùng',
             email: u.email || '',
-            phone: u.phone_number || u.phone || '',
-            identifier: u.phone_number || u.phone || u.email || u.id,
+            identifier: u.email || u.id,
             avatar: u.avatar_url || '',
             school: u.school || '',
             className: u.class_name || '',
@@ -141,10 +183,16 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: 'Thiếu receiverId hoặc message' }, { status: 400 })
       }
 
+      const normReceiver = await authorizeDirectOrGroupTarget(db, user.id, String(receiverId))
+      if (!normReceiver) {
+        return NextResponse.json({ error: 'Bạn không có quyền gửi tới đích này.' }, { status: 403 })
+      }
+
+      const senderName = String(user.user_metadata?.full_name || user.email || 'Thành viên')
       const syncItem = {
-        sender_id: String(senderId || 'anon'),
-        sender_name: String(senderName || 'Người gửi'),
-        receiver_id: String(receiverId).trim().toLowerCase(),
+        sender_id: user.id,
+        sender_name: senderName,
+        receiver_id: normReceiver,
         device_id: String(deviceId || 'dev_unknown'),
         payload: message,
         sync_type: 'message',
@@ -157,7 +205,7 @@ export async function POST(request: Request) {
         if (!error) {
           insertedInDb = true
         }
-      } catch (dbErr) {
+      } catch {
         // Fallback sang memory store
       }
 
@@ -186,13 +234,17 @@ export async function POST(request: Request) {
       })
     }
 
-    // 3. THIẾT BỊ KÉO TIN NHẮN VỀ MÁY & XOÁ NGAY TỨC THÌ TRÊN MÁY CHỦ (Pull & Purge Immediately)
+    // 3. THIẾT BỊ KÉO TIN NHẮN CỦA CHÍNH MÌNH VỀ MÁY & XOÁ NGAY TỨC THÌ TRÊN MÁY CHỦ
     if (action === 'pull') {
-      if (!receiverId) {
-        return NextResponse.json({ messages: [] })
+      const requestedReceiver = receiverId ? String(receiverId).trim().toLowerCase() : userIdLower
+      const isOwnReceiver =
+        requestedReceiver === userIdLower ||
+        (Boolean(userEmailLower) && requestedReceiver === userEmailLower)
+      if (!isOwnReceiver) {
+        return NextResponse.json({ error: 'Bạn chỉ có thể kéo hàng đợi của chính mình.' }, { status: 403 })
       }
 
-      const normReceiver = String(receiverId).trim().toLowerCase()
+      const normReceiver = requestedReceiver
       const pulledMessages: any[] = []
 
       // 3.1 Kéo từ Supabase Database Table & Xóa Ngay Lập Tức
@@ -220,7 +272,7 @@ export async function POST(request: Request) {
             })
           })
         }
-      } catch (dbErr) {
+      } catch {
         // Fallback sang memory
       }
 
@@ -248,30 +300,32 @@ export async function POST(request: Request) {
       })
     }
 
-    // 4. ĐỒNG BỘ TOÀN BỘ DỮ LIỆU TỪ THIẾT BỊ NÀY SANG THIẾT BỊ KHÁC (Device-to-Device Full Sync)
+    // 4. ĐỒNG BỘ TOÀN BỘ DỮ LIỆU TỪ THIẾT BỊ NÀY SANG THIẾT BỊ KHÁC (luôn ràng buộc theo user.id)
     if (action === 'push_backup') {
-      if (!payload || !senderId) {
+      if (!payload) {
         return NextResponse.json({ error: 'Thiếu dữ liệu sao lưu' }, { status: 400 })
       }
 
-      const code = syncCode || Math.floor(100000 + Math.random() * 900000).toString()
-      const syncKey = `backup_${senderId}_${code}`.toLowerCase()
+      const rawCode = typeof syncCode === 'string' && /^[A-Za-z0-9_-]{4,32}$/.test(syncCode)
+        ? syncCode
+        : String(crypto.randomInt(100000, 1000000))
+      const syncKey = `backup_${user.id}_${rawCode}`.toLowerCase()
 
       try {
         await db.from('chat_transit_queue').insert({
-          sender_id: String(senderId),
-          sender_name: String(senderName || 'Thiết bị nguồn'),
+          sender_id: user.id,
+          sender_name: String(user.user_metadata?.full_name || 'Thiết bị nguồn'),
           receiver_id: syncKey,
           device_id: String(deviceId || 'dev_source'),
           payload: payload,
           sync_type: 'history_bundle',
           created_at: new Date().toISOString(),
         })
-      } catch (e) {
+      } catch {
         memorySyncQueue.push({
-          id: 'bundle_' + code,
-          sender_id: String(senderId),
-          sender_name: String(senderName || 'Thiết bị nguồn'),
+          id: 'bundle_' + rawCode,
+          sender_id: user.id,
+          sender_name: String(user.user_metadata?.full_name || 'Thiết bị nguồn'),
           receiver_id: syncKey,
           device_id: String(deviceId || 'dev_source'),
           payload: payload,
@@ -282,17 +336,17 @@ export async function POST(request: Request) {
 
       return NextResponse.json({
         success: true,
-        syncCode: code,
+        syncCode: rawCode,
         message: 'Gói dữ liệu đã sẵn sàng trên hàng đợi tạm. Hãy nhập mã này trên thiết bị mới.',
       })
     }
 
     if (action === 'pull_backup') {
-      if (!syncCode || !receiverId) {
-        return NextResponse.json({ error: 'Thiếu syncCode hoặc receiverId' }, { status: 400 })
+      if (!syncCode || typeof syncCode !== 'string' || !/^[A-Za-z0-9_-]{4,32}$/.test(syncCode)) {
+        return NextResponse.json({ error: 'Thiếu hoặc sai định dạng syncCode' }, { status: 400 })
       }
 
-      const syncKey = `backup_${receiverId}_${syncCode}`.toLowerCase()
+      const syncKey = `backup_${user.id}_${syncCode}`.toLowerCase()
       let backupPayload: any = null
 
       try {
@@ -307,7 +361,7 @@ export async function POST(request: Request) {
           // 🚨 XÓA NGAY LẬP TỨC GÓI SAO LƯU TRÊN SERVER
           await db.from('chat_transit_queue').delete().eq('id', rows[0].id)
         }
-      } catch (e) {}
+      } catch {}
 
       if (!backupPayload) {
         const memIdx = memorySyncQueue.findIndex((item) => item.receiver_id === syncKey)
@@ -331,11 +385,11 @@ export async function POST(request: Request) {
     // 5. TRUNG CHUYỂN TỆP (File Transit Relay) & PHÂN CHIA LUỒNG (Stream Dispatching)
     if (action === 'relay_stream') {
       const { streamTicket, fileMetadata, relayNodeId, targetDeviceId } = body
-      const ticket = streamTicket || `stream_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`
+      const ticket = streamTicket || `stream_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`
       const relayItem = {
-        sender_id: String(senderId || relayNodeId || 'dev_node'),
-        sender_name: String(senderName || 'Thiết bị trung gian'),
-        receiver_id: String(targetDeviceId || receiverId || 'all_devices').toLowerCase(),
+        sender_id: user.id,
+        sender_name: String(user.user_metadata?.full_name || 'Thiết bị trung gian'),
+        receiver_id: userIdLower,
         device_id: String(deviceId || relayNodeId || 'dev_relay'),
         payload: { streamTicket: ticket, fileMetadata, relayNodeId, targetDeviceId, timestamp: Date.now() },
         sync_type: 'relay_stream',
@@ -346,7 +400,7 @@ export async function POST(request: Request) {
       try {
         const { error } = await db.from('chat_transit_queue').insert(relayItem)
         if (!error) storedInDb = true
-      } catch (e) {}
+      } catch {}
 
       if (!storedInDb) {
         memorySyncQueue.push({
@@ -372,9 +426,9 @@ export async function POST(request: Request) {
 
       if (syncedCount > 0) {
         const syncItem = {
-          sender_id: String(senderId || 'anon'),
-          sender_name: String(senderName || 'Device Node'),
-          receiver_id: String(receiverId || senderId || 'all_devices').toLowerCase(),
+          sender_id: user.id,
+          sender_name: String(user.user_metadata?.full_name || 'Device Node'),
+          receiver_id: userIdLower,
           device_id: String(deviceId || 'dev_node'),
           payload: { conversationId, messages: newMessages, lastSyncTime },
           sync_type: 'message_sync',
@@ -382,7 +436,7 @@ export async function POST(request: Request) {
         }
         try {
           await db.from('chat_transit_queue').insert(syncItem)
-        } catch (e) {
+        } catch {
           memorySyncQueue.push({
             id: 'sync_' + Date.now(),
             ...syncItem,
@@ -401,10 +455,6 @@ export async function POST(request: Request) {
 
     // 6.5 ĐỒNG BỘ DANH SÁCH NHÓM & HỘI THOẠI TỪ SUPABASE (sync_conversations)
     if (action === 'sync_conversations') {
-      const user = await getUserFromRequest(request)
-      if (!user) {
-        return NextResponse.json({ error: 'Chưa xác thực người dùng' }, { status: 401 })
-      }
       const conversations = await fetchUserConversationsFromDb(db, user.id)
       return NextResponse.json({
         success: true,

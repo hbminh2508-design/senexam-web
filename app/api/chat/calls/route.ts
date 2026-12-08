@@ -259,6 +259,9 @@ export async function POST(request: Request) {
           )
         }
 
+        const remainingForToken = rpcData.expiresAt
+          ? Math.max(1, Math.floor((Date.parse(rpcData.expiresAt) - Date.now()) / 1000))
+          : rpcData.maxDurationSeconds
         const sfu =
           conv.type === 'group'
             ? createSfuAccessToken({
@@ -266,7 +269,7 @@ export async function POST(request: Request) {
                 userId: user.id,
                 userName,
                 canPublish: true,
-                ttlSeconds: rpcData.maxDurationSeconds || 3600 * 6,
+                ttlSeconds: remainingForToken || 3600 * 6,
               })
             : { token: null, sfuUrl: null, sfuConfigured: false }
 
@@ -291,20 +294,36 @@ export async function POST(request: Request) {
 
     if (action === 'heartbeat') {
       if (!callId) return NextResponse.json({ error: 'Thiếu callId' }, { status: 400 })
-      const { data: participant } = await db.from('chat_call_participants').select('user_id')
-        .eq('call_id', callId).eq('user_id', user.id).eq('status', 'joined').maybeSingle()
-      if (!participant) return NextResponse.json({ ended: true }, { status: 403 })
       const nowIso = new Date().toISOString()
 
       const { data: session } = await db
         .from('chat_call_sessions')
-        .select('id, status, expires_at, conversation_id')
+        .select('id, status, expires_at, conversation_id, end_reason')
         .eq('id', callId)
         .maybeSingle()
 
       if (!session || session.status === 'ended') {
+        return NextResponse.json({
+          success: false,
+          ended: true,
+          endReason: session?.end_reason || 'CALL_ENDED',
+        })
+      }
+
+      const { data: participant } = await db
+        .from('chat_call_participants')
+        .select('user_id, status')
+        .eq('call_id', callId)
+        .eq('user_id', user.id)
+        .maybeSingle()
+
+      if (!participant) {
+        return NextResponse.json({ ended: true, endReason: 'NOT_A_PARTICIPANT' }, { status: 403 })
+      }
+      if (participant.status !== 'joined') {
         return NextResponse.json({ success: false, ended: true, endReason: 'CALL_ENDED' })
       }
+
       const { data: membership } = await db.from('chat_members').select('user_id')
         .eq('conversation_id', session.conversation_id).eq('user_id', user.id).maybeSingle()
       if (!membership) return NextResponse.json({ success: false, ended: true, endReason: 'NOT_A_MEMBER' })
@@ -338,6 +357,22 @@ export async function POST(request: Request) {
 
     if (action === 'leave' || action === 'end_for_all') {
       if (!callId) return NextResponse.json({ error: 'Thiếu callId' }, { status: 400 })
+      const { data: session } = await db
+        .from('chat_call_sessions')
+        .select('id, conversation_id')
+        .eq('id', callId)
+        .maybeSingle()
+      if (!session) {
+        return NextResponse.json({ error: 'Không tìm thấy cuộc gọi' }, { status: 404 })
+      }
+      const [{ data: member }, { data: participant }] = await Promise.all([
+        db.from('chat_members').select('role').eq('conversation_id', session.conversation_id).eq('user_id', user.id).maybeSingle(),
+        db.from('chat_call_participants').select('user_id').eq('call_id', callId).eq('user_id', user.id).maybeSingle(),
+      ])
+      if (!member || (action === 'leave' && !participant)) {
+        return NextResponse.json({ error: 'Bạn không phải người tham gia cuộc gọi này' }, { status: 403 })
+      }
+
       const { data, error } = await db.rpc('leave_or_end_group_call', {
         p_call_id: callId,
         p_caller_id: user.id,

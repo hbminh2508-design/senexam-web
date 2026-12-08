@@ -36,6 +36,7 @@ interface ChatVoiceMessageBubbleProps {
   storageProvider?: string
   storagePath?: string
   fileKeyBase64?: string
+  mimeType?: string
   duration?: number
   waveform?: number[]
   transcription?: string
@@ -52,6 +53,7 @@ export default function ChatVoiceMessageBubble({
   storageProvider,
   storagePath,
   fileKeyBase64,
+  mimeType = 'audio/webm;codecs=opus',
   duration = 0,
   waveform = [],
   transcription = '',
@@ -79,6 +81,8 @@ export default function ChatVoiceMessageBubble({
 
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const decryptedBlobRef = useRef<Blob | null>(null)
+  const decryptPromiseRef = useRef<Promise<Blob> | null>(null)
+  const isMountedRef = useRef(true)
 
   const langMeta = getLanguageMeta(currentLang)
 
@@ -89,12 +93,23 @@ export default function ChatVoiceMessageBubble({
 
   // Dọn dẹp URL khi unmount
   useEffect(() => {
+    isMountedRef.current = true
     return () => {
+      isMountedRef.current = false
       if (audioUrl) {
         URL.revokeObjectURL(audioUrl)
       }
     }
   }, [audioUrl])
+
+  useEffect(() => {
+    decryptedBlobRef.current = null
+    decryptPromiseRef.current = null
+    setAudioUrl(null)
+    setError(null)
+    setIsPlaying(false)
+    setCurrentTime(0)
+  }, [attachmentId, driveFileId, fileKeyBase64])
 
   // Cập nhật khi prop transcription thay đổi
   useEffect(() => {
@@ -107,68 +122,82 @@ export default function ChatVoiceMessageBubble({
     if (decryptedBlobRef.current) {
       return decryptedBlobRef.current
     }
-
-    if (!fileKeyBase64) {
-      throw new Error('Thiếu khóa mã hóa tệp (File Key)')
+    if (decryptPromiseRef.current) {
+      return decryptPromiseRef.current
     }
 
-    let token: string | null = null
-    try {
-      let { data: authData } = await supabase.auth.getSession()
-      if (
-        !authData?.session ||
-        (authData.session.expires_at &&
-          authData.session.expires_at * 1000 - Date.now() < 60000)
-      ) {
-        try {
-          const { data: refData } = await supabase.auth.refreshSession()
-          if (refData?.session) authData = refData
-        } catch {}
+    const promise = (async (): Promise<Blob> => {
+      if (!fileKeyBase64) {
+        throw new Error('Thiếu khóa mã hóa tệp (File Key)')
       }
-      token = authData?.session?.access_token || null
-    } catch {}
 
-    if (!token && typeof window !== 'undefined') {
+      let token: string | null = null
       try {
-        for (let i = 0; i < localStorage.length; i++) {
-          const k = localStorage.key(i)
-          if (k && k.startsWith('sb-') && k.endsWith('-auth-token')) {
-            const val = localStorage.getItem(k)
-            if (val) {
-              const parsed = JSON.parse(val)
-              const candidate = Array.isArray(parsed) ? parsed[0] : (parsed?.access_token || parsed?.token)
-              if (typeof candidate === 'string' && candidate.length > 20) {
-                token = candidate
-                break
+        let { data: authData } = await supabase.auth.getSession()
+        if (
+          !authData?.session ||
+          (authData.session.expires_at &&
+            authData.session.expires_at * 1000 - Date.now() < 60000)
+        ) {
+          try {
+            const { data: refData } = await supabase.auth.refreshSession()
+            if (refData?.session) authData = refData
+          } catch {}
+        }
+        token = authData?.session?.access_token || null
+      } catch {}
+
+      if (!token && typeof window !== 'undefined') {
+        try {
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i)
+            if (k && k.startsWith('sb-') && k.endsWith('-auth-token')) {
+              const val = localStorage.getItem(k)
+              if (val) {
+                const parsed = JSON.parse(val)
+                const candidate = Array.isArray(parsed) ? parsed[0] : (parsed?.access_token || parsed?.token)
+                if (typeof candidate === 'string' && candidate.length > 20) {
+                  token = candidate
+                  break
+                }
               }
             }
           }
-        }
-      } catch {}
-    }
+        } catch {}
+      }
 
-    const query = new URLSearchParams()
-    if (attachmentId) query.set('attachmentId', attachmentId)
-    if (driveFileId) query.set('driveFileId', driveFileId)
-    if (token) query.set('token', token)
+      const query = new URLSearchParams()
+      if (attachmentId) query.set('attachmentId', attachmentId)
+      if (driveFileId) query.set('driveFileId', driveFileId)
+      if (token) query.set('token', token)
 
-    const res = await fetch(`/api/chat/attachments/stream?${query.toString()}`, {
-      headers: {
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
+      const res = await fetch(`/api/chat/attachments/stream?${query.toString()}`, {
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      })
+      if (!res.ok) {
+        throw new Error(`Lỗi tải âm thanh: ${res.statusText}`)
+      }
+
+      const encryptedBlob = await res.blob()
+      const rawKey = base64ToBytes(fileKeyBase64)
+      const clearBlob = await decryptFileToBlob(encryptedBlob, rawKey, mimeType || 'audio/webm;codecs=opus')
+
+      decryptedBlobRef.current = clearBlob
+      const url = URL.createObjectURL(clearBlob)
+      if (!isMountedRef.current) {
+        URL.revokeObjectURL(url)
+      } else {
+        setAudioUrl(url)
+      }
+      return clearBlob
+    })().finally(() => {
+      decryptPromiseRef.current = null
     })
-    if (!res.ok) {
-      throw new Error(`Lỗi tải âm thanh: ${res.statusText}`)
-    }
 
-    const encryptedBlob = await res.blob()
-    const rawKey = base64ToBytes(fileKeyBase64)
-    const clearBlob = await decryptFileToBlob(encryptedBlob, rawKey, 'audio/webm;codecs=opus')
-
-    decryptedBlobRef.current = clearBlob
-    const url = URL.createObjectURL(clearBlob)
-    setAudioUrl(url)
-    return clearBlob
+    decryptPromiseRef.current = promise
+    return promise
   }
 
   // Xử lý Play / Pause
@@ -340,7 +369,7 @@ export default function ChatVoiceMessageBubble({
             }
           }}
           onLoadedMetadata={() => {
-            if (audioRef.current && audioRef.current.duration) {
+            if (audioRef.current && Number.isFinite(audioRef.current.duration) && audioRef.current.duration > 0) {
               setTotalDuration(audioRef.current.duration)
             }
           }}

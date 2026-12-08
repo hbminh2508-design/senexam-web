@@ -39,14 +39,16 @@ export async function POST(request: Request) {
     const { error } = await db.from('chat_web_push_subscriptions').upsert({
       endpoint, user_id: user.id, keys: { p256dh: keys.p256dh, auth: keys.auth }, updated_at: new Date().toISOString(),
     })
-    if (!error) return Response.json({ ok: true })
+    if (error) return Response.json({ error: 'Không thể lưu đăng ký thông báo.' }, { status: 503 })
+    return Response.json({ ok: true })
   }
   if (body?.action === 'mute' && typeof body.conversation === 'string' && chatUuid.test(body.conversation)) {
     const key = { user_id: user.id, conversation_key: body.conversation }
     const { error } = await (body.muted === true
       ? db.from('chat_notification_mutes').upsert(key)
       : db.from('chat_notification_mutes').delete().match(key))
-    if (!error) return Response.json({ ok: true })
+    if (error) return Response.json({ error: 'Không thể cập nhật trạng thái tắt tiếng.' }, { status: 503 })
+    return Response.json({ ok: true })
   }
   return Response.json({ error: 'Không thể cập nhật cài đặt thông báo.' }, { status: 400 })
 }

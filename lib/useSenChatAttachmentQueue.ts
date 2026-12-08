@@ -23,8 +23,12 @@ export function useSenChatAttachmentQueue(userId: string | undefined, userPlanTi
   const active = useRef<{ id: string; controller: AbortController } | null>(null)
 
   useEffect(() => () => {
-    active.current?.controller.abort()
+    const prev = active.current
     active.current = null
+    prev?.controller.abort()
+    if (prev?.id) {
+      setJobs((current) => current.filter((item) => item.id !== prev.id))
+    }
   }, [userId])
 
   useEffect(() => {
@@ -101,8 +105,9 @@ export function useSenChatAttachmentQueue(userId: string | undefined, userPlanTi
       } finally {
         if (active.current === request) {
           active.current = null
-          // Let the next item start even if this upload was cancelled.
-          if (signal.aborted) setJobs((current) => current.filter((item) => item.id !== job.id))
+        }
+        if (signal.aborted) {
+          setJobs((current) => current.filter((item) => item.id !== job.id))
         }
       }
     })()

@@ -222,10 +222,19 @@ export default function SenChatPage() {
   // 📞 WebRTC E2EE Calls
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
-  const lastMessageId = messages[messages.length - 1]?.id
+  const prevConvForScrollRef = useRef<string | null>(null)
+  const lastMessage = messages[messages.length - 1]
+  const lastMessageId = lastMessage?.id
   const scrollMessagesToBottom = () => {
     const list = messagesEndRef.current?.parentElement
-    if (list) list.scrollTop = list.scrollHeight
+    if (!list) return
+    const switchedConv = prevConvForScrollRef.current !== selectedConvId
+    prevConvForScrollRef.current = selectedConvId
+    const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 140
+    const isMine = Boolean(lastMessage && lastMessage.senderId === currentUser?.id)
+    if (switchedConv || nearBottom || isMine) {
+      list.scrollTop = list.scrollHeight
+    }
   }
   const swipeReply = useSenChatSwipeReply()
   const [historyLimit, setHistoryLimit] = useState(60)
@@ -247,7 +256,7 @@ export default function SenChatPage() {
   const lastMsgHashRef = useRef<string>('')
 
   const syncConversationsStateIfChanged = useCallback((nextList: SenChatConversation[]) => {
-    const hash = nextList.map((c) => `${c.id}:${c.updatedAt}:${c.groupProfileUpdatedAt || 0}:${c.unreadCount}:${c.isPinned ? 1 : 0}:${c.lastMessage || ''}`).join('|')
+    const hash = nextList.map((c) => `${c.id}:${c.updatedAt}:${c.groupProfileUpdatedAt || 0}:${c.unreadCount}:${c.isPinned ? 1 : 0}:${c.lastMessage || ''}:${c.lastMessageTime || ''}:${c.partnerName || ''}:${c.avatarUrl || ''}`).join('|')
     if (hash !== lastConvHashRef.current) {
       lastConvHashRef.current = hash
       setConversations(nextList)
@@ -255,7 +264,7 @@ export default function SenChatPage() {
   }, [])
 
   const syncMessagesStateIfChanged = useCallback((convId: string, nextMsgs: SenChatMessage[]) => {
-    const hash = `${convId}:${nextMsgs.length}:${nextMsgs.map((m) => `${m.id}:${m.status}:${m.content?.length || 0}:${JSON.stringify(m.reactions || {})}`).join(',')}`
+    const hash = `${convId}:${nextMsgs.length}:${nextMsgs.map((m) => `${m.id}:${m.status}:${m.isDeleted ? 1 : 0}:${m.content?.length || 0}:${m.attachmentId || ''}:${m.transcription?.length || 0}:${m.reactionEvents?.length || 0}:${JSON.stringify(m.reactions || {})}`).join(',')}`
     if (hash !== lastMsgHashRef.current) {
       lastMsgHashRef.current = hash
       setMessages(nextMsgs)
@@ -398,7 +407,7 @@ export default function SenChatPage() {
       try {
         const { data: sessionData } = await supabase.auth.getSession()
         const token = sessionData.session?.access_token
-        await fetch('/api/chat/mls/members', {
+        const res = await fetch('/api/chat/mls/members', {
           method: 'DELETE',
           headers: {
             'Content-Type': 'application/json',
@@ -410,7 +419,15 @@ export default function SenChatPage() {
             commitMessage: `mls_commit_leave_${Date.now()}`,
           }),
         })
-      } catch {}
+        if (!res.ok && res.status !== 404) {
+          const data = await res.json().catch(() => null)
+          alert(data?.error || 'Không thể rời nhóm lúc này. Vui lòng thử lại.')
+          return
+        }
+      } catch {
+        alert('Không thể kết nối máy chủ để rời nhóm. Vui lòng thử lại.')
+        return
+      }
 
       deleteLocalConversation(convId)
       clearAllLocalMessages(convId)
@@ -601,6 +618,9 @@ export default function SenChatPage() {
       if (event === 'INITIAL_SESSION' && !session) return
       if (!bindSenChatAccount(session?.user.id) || event === 'SIGNED_OUT' || !session) {
         setCurrentUser(null)
+        setConversations([])
+        setMessages([])
+        setSelectedConvId(null)
         if (session) return
         router.replace('/new-idp?returnUrl=' + encodeURIComponent(senChatLoginReturnUrl()))
       }
@@ -902,6 +922,7 @@ export default function SenChatPage() {
       const userMessageText = hasSenAiMention(query) ? query : `@Sen ${query}`
       await handleSendMessage(userMessageText, 'text', undefined, true)
       setInputText('')
+      clearConversationDraft(selectedConvId)
 
       // 2. Trong nhóm: thông báo cho các thành viên khi có người gọi Sen
       if (activeConv.isGroup) {
@@ -1107,7 +1128,7 @@ export default function SenChatPage() {
   }
 
   // 10. Chặn & Bỏ chặn
-  const handleToggleBlock = () => {
+  const handleToggleBlock = async () => {
     if (!selectedConvId) return
     const activeConv = conversations.find((c) => c.id === selectedConvId)
     const partnerId = activeConv?.partnerId || selectedConvId
@@ -1120,6 +1141,18 @@ export default function SenChatPage() {
       if (confirm(`Bạn có chắc muốn chặn ${activeConv?.partnerName || 'người dùng này'}?`)) {
         blockUser(partnerId)
         setIsCurrentBlocked(true)
+        try {
+          const { data: sessionData } = await supabase.auth.getSession()
+          const token = sessionData.session?.access_token
+          await fetch('/api/chat/friend-invitation', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({ action: 'block', targetUserId: partnerId }),
+          })
+        } catch {}
         alert('Đã chặn người dùng.')
       }
     }
@@ -1152,7 +1185,11 @@ export default function SenChatPage() {
   const displayedMessages = useMemo(() => {
     if (!chatSearchQuery.trim()) return messages
     const q = chatSearchQuery.toLowerCase().trim()
-    return messages.filter((m) => m.content.toLowerCase().includes(q))
+    return messages.filter((m) =>
+      (m.content || '').toLowerCase().includes(q) ||
+      (m.attachmentName || '').toLowerCase().includes(q) ||
+      (m.transcription || '').toLowerCase().includes(q)
+    )
   }, [messages, chatSearchQuery])
 
   // Tổng số tin nhắn chưa đọc
@@ -1763,6 +1800,7 @@ export default function SenChatPage() {
                 <button
                   type="button"
                   onClick={() => setShowChatSearch(!showChatSearch)}
+                  aria-label="Tìm trong tin nhắn"
                   title="Tìm trong tin nhắn"
                   className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
                 >
@@ -1773,6 +1811,7 @@ export default function SenChatPage() {
                 <button
                   type="button"
                   onClick={() => startChatCall(activeConv, 'voice')}
+                  aria-label="Gọi thoại mã hóa"
                   title="Gọi thoại mã hóa"
                   className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-slate-500 hover:bg-emerald-50 hover:text-blue-600 dark:hover:bg-slate-800"
                 >
@@ -1782,6 +1821,7 @@ export default function SenChatPage() {
                 <button
                   type="button"
                   onClick={() => startChatCall(activeConv, 'video')}
+                  aria-label="Gọi video mã hóa"
                   title="Gọi video mã hóa"
                   className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-slate-500 hover:bg-emerald-50 hover:text-blue-600 dark:hover:bg-slate-800"
                 >
@@ -1791,6 +1831,7 @@ export default function SenChatPage() {
                 <button
                   type="button"
                   onClick={() => setShowInfoSidebar(!showInfoSidebar)}
+                  aria-label="Thông tin hội thoại"
                   title="Thông tin hội thoại"
                   className={`flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl transition ${
                     showInfoSidebar
@@ -2243,6 +2284,7 @@ export default function SenChatPage() {
               ) : (
                 <form
                   onPaste={(event) => {
+                    if (isCurrentBlocked) return
                     const [image] = getClipboardImages(event.clipboardData)
                     if (!image) return
                     event.preventDefault()
@@ -2256,7 +2298,14 @@ export default function SenChatPage() {
                 >
                   <button
                     type="button"
-                    onClick={() => fileInputRef.current?.click()}
+                    onClick={() => {
+                      if (isCurrentBlocked) {
+                        alert('Bạn đã chặn người dùng này. Hãy bỏ chặn để tiếp tục gửi tệp.')
+                        return
+                      }
+                      fileInputRef.current?.click()
+                    }}
+                    aria-label="Đính kèm tệp"
                     title="Đính kèm tệp"
                     className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-2xl text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
                   >
@@ -2268,7 +2317,11 @@ export default function SenChatPage() {
                     onChange={(e) => {
                       const f = e.target.files?.[0]
                       if (f) {
-                        setSelectedAttachmentFile(f)
+                        if (isCurrentBlocked) {
+                          alert('Bạn đã chặn người dùng này. Hãy bỏ chặn để tiếp tục gửi tệp.')
+                        } else {
+                          setSelectedAttachmentFile(f)
+                        }
                       }
                       e.target.value = ''
                     }}
@@ -2277,7 +2330,14 @@ export default function SenChatPage() {
 
                   <button
                     type="button"
-                    onClick={() => setIsRecordingVoice(true)}
+                    onClick={() => {
+                      if (isCurrentBlocked) {
+                        alert('Bạn đã chặn người dùng này. Hãy bỏ chặn để tiếp tục nhắn tin.')
+                        return
+                      }
+                      setIsRecordingVoice(true)
+                    }}
+                    aria-label="Ghi âm tin nhắn thoại"
                     title="Ghi âm tin nhắn thoại"
                     className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-2xl text-slate-500 hover:bg-slate-100 hover:text-blue-600 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-emerald-400"
                   >
@@ -2321,6 +2381,7 @@ export default function SenChatPage() {
                   <button
                     type="button"
                     onClick={() => handleSendMessage(undefined, 'like')}
+                    aria-label="Thả Like"
                     title="Thả Like"
                     className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-2xl text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
                   >
@@ -2330,6 +2391,7 @@ export default function SenChatPage() {
                   <button
                     type="submit"
                     disabled={!inputText.trim()}
+                    aria-label="Gửi tin nhắn"
                     title="Gửi tin nhắn"
                     className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-2xl bg-blue-600 text-white shadow-md shadow-emerald-600/20 transition hover:bg-emerald-700 disabled:opacity-40"
                   >
@@ -2447,12 +2509,15 @@ export default function SenChatPage() {
             setShowNicknameModal(true)
           }}
           onSelectMessage={(msgId) => {
-            const el = document.getElementById(`msg-${msgId}`)
-            if (el) {
-              el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-              el.classList.add('ring-2', 'ring-blue-500')
-              setTimeout(() => el.classList.remove('ring-2', 'ring-blue-500'), 2000)
-            }
+            setHistoryLimit(messages.length)
+            setTimeout(() => {
+              const el = document.getElementById(`msg-${msgId}`)
+              if (el) {
+                el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                el.classList.add('ring-2', 'ring-blue-500')
+                setTimeout(() => el.classList.remove('ring-2', 'ring-blue-500'), 2000)
+              }
+            }, 80)
           }}
           onRecallMessage={(msgId) => {
             handleRecallMessage(msgId)
@@ -2487,7 +2552,14 @@ export default function SenChatPage() {
 
       {/* Nickname Modal */}
       {showNicknameModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Đặt biệt danh cho bạn bè"
+          tabIndex={-1}
+          onKeyDown={(e) => { if (e.key === 'Escape') setShowNicknameModal(false) }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+        >
           <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl dark:bg-slate-900">
             <h3 className="font-bold text-sm text-slate-800 dark:text-slate-100">
               Đặt biệt danh cho bạn bè
@@ -2497,6 +2569,7 @@ export default function SenChatPage() {
             </p>
             <input
               type="text"
+              aria-label="Biệt danh mới"
               value={newNicknameInput}
               onChange={(e) => setNewNicknameInput(e.target.value)}
               placeholder="Nhập biệt danh thân quen..."

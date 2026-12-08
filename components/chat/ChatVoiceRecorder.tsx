@@ -100,21 +100,44 @@ export default function ChatVoiceRecorder({
   const previewAudioRef = useRef<HTMLAudioElement | null>(null)
   const recordedSamplesRef = useRef<number[]>([])
   const speechRecognitionRef = useRef<any>(null)
+  const isMountedRef = useRef(true)
+  const cancelledRef = useRef(false)
+  const pausedDurationMsRef = useRef<number>(0)
+  const pauseStartedAtRef = useRef<number | null>(null)
 
   // Dọn dẹp tài nguyên khi unmount
   useEffect(() => {
+    isMountedRef.current = true
     return () => {
+      isMountedRef.current = false
+      cancelledRef.current = true
       cleanupAudioStream()
-      if (previewAudioUrl) {
-        URL.revokeObjectURL(previewAudioUrl)
-      }
       if (timerIntervalRef.current) {
         clearInterval(timerIntervalRef.current)
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (previewAudioUrl) {
+        URL.revokeObjectURL(previewAudioUrl)
       }
     }
   }, [previewAudioUrl])
 
   const cleanupAudioStream = () => {
+    if (mediaRecorderRef.current) {
+      const rec = mediaRecorderRef.current
+      rec.onstop = null
+      rec.ondataavailable = null
+      if (rec.state !== 'inactive') {
+        try {
+          rec.stop()
+        } catch {}
+      }
+      mediaRecorderRef.current = null
+    }
     if (speechRecognitionRef.current) {
       try {
         speechRecognitionRef.current.stop()
@@ -138,6 +161,7 @@ export default function ChatVoiceRecorder({
   // 1. Yêu cầu quyền Micro đúng lúc kèm giải thích rõ (Yêu cầu 4)
   const handleRequestPermissionAndStart = async () => {
     setErrorMsg(null)
+    cancelledRef.current = false
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -146,9 +170,14 @@ export default function ChatVoiceRecorder({
           autoGainControl: true,
         },
       })
+      if (!isMountedRef.current || cancelledRef.current) {
+        stream.getTracks().forEach((track) => track.stop())
+        return
+      }
       mediaStreamRef.current = stream
       startRecordingWithStream(stream)
     } catch (err: any) {
+      if (!isMountedRef.current) return
       console.warn('Từ chối quyền truy cập micro:', err)
       setRecorderState('perm_denied')
     }
@@ -179,13 +208,16 @@ export default function ChatVoiceRecorder({
       }
 
       recorder.onstop = () => {
+        if (!isMountedRef.current) return
         const fullBlob = new Blob(audioChunksRef.current, { type: mimeType })
         setRecordedBlob(fullBlob)
         const waveform = extractWaveformFromData(recordedSamplesRef.current, 36)
         setRecordedWaveform(waveform)
 
-        // Tính thời lượng thực tế chính xác
-        const elapsedSec = Math.max(1, Math.round((Date.now() - (startTimeRef.current || Date.now())) / 1000))
+        // Tính thời lượng thực tế chính xác (loại trừ khoảng thời gian tạm dừng)
+        const trailingPauseMs = pauseStartedAtRef.current ? Date.now() - pauseStartedAtRef.current : 0
+        const activeMs = Math.max(0, Date.now() - (startTimeRef.current || Date.now()) - pausedDurationMsRef.current - trailingPauseMs)
+        const elapsedSec = Math.max(1, Math.round(activeMs / 1000))
         setDuration(elapsedSec)
 
         const previewUrl = URL.createObjectURL(fullBlob)
@@ -195,6 +227,8 @@ export default function ChatVoiceRecorder({
       }
 
       startTimeRef.current = Date.now()
+      pausedDurationMsRef.current = 0
+      pauseStartedAtRef.current = null
       recorder.start(100) // Lấy chunk mỗi 100ms
       setRecorderState('recording')
       setDuration(0)
@@ -272,10 +306,15 @@ export default function ChatVoiceRecorder({
     if (!mediaRecorderRef.current) return
     if (recorderState === 'recording') {
       mediaRecorderRef.current.pause()
+      pauseStartedAtRef.current = Date.now()
       setRecorderState('paused')
       if (timerIntervalRef.current) clearInterval(timerIntervalRef.current)
     } else if (recorderState === 'paused') {
       mediaRecorderRef.current.resume()
+      if (pauseStartedAtRef.current) {
+        pausedDurationMsRef.current += Date.now() - pauseStartedAtRef.current
+        pauseStartedAtRef.current = null
+      }
       setRecorderState('recording')
       timerIntervalRef.current = setInterval(() => {
         setDuration((prev) => prev + 1)
@@ -299,6 +338,7 @@ export default function ChatVoiceRecorder({
 
   // Hủy ghi âm
   const handleCancel = () => {
+    cancelledRef.current = true
     cleanupAudioStream()
     if (timerIntervalRef.current) clearInterval(timerIntervalRef.current)
     onCancel()
@@ -684,7 +724,11 @@ export default function ChatVoiceRecorder({
               setIsPlayingPreview(false)
             } else {
               previewAudioRef.current.play()
-              setIsPlayingPreview(true)
+                .then(() => setIsPlayingPreview(true))
+                .catch(() => {
+                  setIsPlayingPreview(false)
+                  setErrorMsg('Không thể phát đoạn ghi âm xem trước')
+                })
             }
           }}
           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white shadow hover:bg-emerald-700 active:scale-95 transition"

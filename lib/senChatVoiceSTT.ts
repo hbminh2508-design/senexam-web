@@ -104,7 +104,7 @@ export function detectLanguageFromText(text: string): LanguageMeta {
  * Định dạng thời gian giây sang mm:ss (hoặc hh:mm:ss)
  */
 export function formatAudioDuration(seconds: number): string {
-  if (isNaN(seconds) || seconds < 0) return '00:00'
+  if (!Number.isFinite(seconds) || seconds < 0) return '00:00'
   const rounded = Math.floor(seconds)
   const mins = Math.floor(rounded / 60)
   const secs = rounded % 60

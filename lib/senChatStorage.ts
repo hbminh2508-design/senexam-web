@@ -317,9 +317,13 @@ export function saveLocalConversation(conv: SenChatConversation): void {
   const list = getLocalConversations()
   const existingIdx = list.findIndex((c) => c.id === conv.id)
   if (existingIdx >= 0) {
-    list[existingIdx] = { ...list[existingIdx], ...conv, updatedAt: Date.now() }
+    list[existingIdx] = {
+      ...list[existingIdx],
+      ...conv,
+      updatedAt: conv.updatedAt ?? list[existingIdx].updatedAt ?? Date.now(),
+    }
   } else {
-    list.unshift({ ...conv, updatedAt: Date.now() })
+    list.unshift({ ...conv, updatedAt: conv.updatedAt ?? Date.now() })
   }
   writeAccountStorage(STORAGE_KEYS.CONVERSATIONS, JSON.stringify(list))
 }
@@ -616,10 +620,18 @@ export function getStorageUsageSummary(): {
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i)
-      if (key && (key.startsWith('sen_chat_') || key.startsWith(STORAGE_KEYS.MESSAGES_PREFIX))) {
+      const matchesAccount =
+        key &&
+        (accountPrefix
+          ? key.startsWith(accountPrefix)
+          : key.startsWith('sen_chat_') || key.startsWith(STORAGE_KEYS.MESSAGES_PREFIX))
+      if (matchesAccount && key) {
         const val = localStorage.getItem(key) || ''
         totalBytes += (key.length + val.length) * 2 // UTF-16 byte estimate
-        if (key.startsWith(STORAGE_KEYS.MESSAGES_PREFIX)) {
+        const isMsgKey = prefix
+          ? key.startsWith(prefix)
+          : key.startsWith(STORAGE_KEYS.MESSAGES_PREFIX)
+        if (isMsgKey) {
           try {
             const msgs = JSON.parse(val)
             if (Array.isArray(msgs)) messageCount += msgs.length

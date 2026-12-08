@@ -1,6 +1,6 @@
 'use client'
 
-import { useId, useRef } from 'react'
+import { useEffect, useId, useRef } from 'react'
 import type { ChangeEvent } from 'react'
 import { FileText, Image, Mic, Plus } from 'lucide-react'
 
@@ -14,8 +14,27 @@ interface Props {
 
 export default function ChatMobileAttachmentActions({ open, onToggle, onClose, onRecord, onFiles }: Props) {
   const panelId = useId()
+  const rootRef = useRef<HTMLDivElement>(null)
   const filePicker = useRef<HTMLInputElement>(null)
   const photoPicker = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+    const handlePointer = (event: PointerEvent) => {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', handleKey)
+    window.addEventListener('pointerdown', handlePointer)
+    return () => {
+      window.removeEventListener('keydown', handleKey)
+      window.removeEventListener('pointerdown', handlePointer)
+    }
+  }, [open, onClose])
   const pick = (event: ChangeEvent<HTMLInputElement>) => {
     const input = event.currentTarget
     const files = Array.from(input.files || [])
@@ -29,7 +48,7 @@ export default function ChatMobileAttachmentActions({ open, onToggle, onClose, o
     { label: 'Gửi ảnh', icon: Image, onClick: () => photoPicker.current?.click(), color: 'bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-200' },
   ]
 
-  return <div className="shrink-0">
+  return <div ref={rootRef} className="shrink-0">
     <input ref={filePicker} type="file" multiple hidden onChange={pick} data-chat-picker="file" />
     <input ref={photoPicker} type="file" accept="image/*" multiple hidden onChange={pick} data-chat-picker="photo" />
     <button type="button" aria-expanded={open} aria-controls={open ? panelId : undefined}

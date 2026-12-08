@@ -75,6 +75,10 @@ export async function GET(req: Request) {
     }
 
     const db = getSupabaseAdmin()
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+    if (targetUserId && !uuidRegex.test(targetUserId)) {
+      return NextResponse.json({ error: 'userId không hợp lệ' }, { status: 400 })
+    }
     let resolvedUserId = targetUserId
 
     if (!resolvedUserId && targetEmail) {
@@ -85,9 +89,52 @@ export async function GET(req: Request) {
         .maybeSingle()
 
       if (!profile) {
-        return NextResponse.json({ error: 'Không tìm thấy người dùng với email này' }, { status: 404 })
+        return NextResponse.json({ error: 'Không tìm thấy MLS KeyPackage hợp lệ' }, { status: 404 })
       }
       resolvedUserId = profile.id
+    }
+
+    if (!resolvedUserId) {
+      return NextResponse.json({ error: 'Không tìm thấy MLS KeyPackage hợp lệ' }, { status: 404 })
+    }
+
+    // Chỉ cho phép truy vấn KeyPackage của chính mình, bạn bè đã kết bạn hoặc thành viên chung nhóm
+    if (resolvedUserId !== user.id) {
+      if (!uuidRegex.test(resolvedUserId)) {
+        return NextResponse.json({ error: 'Không tìm thấy MLS KeyPackage hợp lệ' }, { status: 404 })
+      }
+      const { data: friendship } = await db
+        .from('chat_friendships')
+        .select('status')
+        .or(`and(user_id.eq.${user.id},friend_id.eq.${resolvedUserId}),and(user_id.eq.${resolvedUserId},friend_id.eq.${user.id})`)
+        .eq('status', 'accepted')
+        .limit(1)
+        .maybeSingle()
+
+      let hasRelationship = Boolean(friendship)
+      if (!hasRelationship) {
+        const { data: myGroups } = await db
+          .from('chat_members')
+          .select('conversation_id')
+          .eq('user_id', user.id)
+        const myGroupIds = Array.isArray(myGroups)
+          ? myGroups.map((g: { conversation_id: string }) => g.conversation_id).filter(Boolean)
+          : []
+        if (myGroupIds.length > 0) {
+          const { data: shared } = await db
+            .from('chat_members')
+            .select('conversation_id')
+            .eq('user_id', resolvedUserId)
+            .in('conversation_id', myGroupIds)
+            .limit(1)
+            .maybeSingle()
+          hasRelationship = Boolean(shared)
+        }
+      }
+
+      if (!hasRelationship) {
+        return NextResponse.json({ error: 'Không tìm thấy MLS KeyPackage hợp lệ' }, { status: 404 })
+      }
     }
 
     // Lấy KeyPackage chưa bị tiêu thụ mới nhất của người dùng
@@ -101,7 +148,7 @@ export async function GET(req: Request) {
       .maybeSingle()
 
     if (error || !kp) {
-      return NextResponse.json({ error: 'Người dùng chưa tạo MLS KeyPackage trên thiết bị của họ' }, { status: 404 })
+      return NextResponse.json({ error: 'Không tìm thấy MLS KeyPackage hợp lệ' }, { status: 404 })
     }
 
     return NextResponse.json({ success: true, keyPackage: kp })

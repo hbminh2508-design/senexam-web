@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getSupabaseAdmin, getUserFromRequest } from '@/lib/supabaseAdmin'
+import { chatUuid } from '@/lib/senChatAlertsServer'
 import { getEffectivePlanTier } from '@/lib/vipMembership'
 import {
   validateChatFileSize,
@@ -12,6 +13,104 @@ import { uploadEncryptedImageToDrive } from '@/lib/senChatDriveService'
 export const dynamic = 'force-dynamic'
 
 const uploadRateLimitStore = new Map<string, number[]>()
+
+function isValidDirectStoragePath(storagePath: unknown, conversationId: string): storagePath is string {
+  if (typeof storagePath !== 'string') return false
+  if (storagePath.includes('..') || storagePath.includes('\\')) return false
+  if (!storagePath.startsWith(`${conversationId}/`)) return false
+  return /^[0-9a-f-]+\/[A-Za-z0-9._-]+\.enc$/i.test(storagePath)
+}
+
+async function verifyConversationUploadAccess(
+  supabaseAdmin: ReturnType<typeof getSupabaseAdmin>,
+  conversationId: string,
+  userId: string
+): Promise<{ allowed: boolean; isGroup: boolean }> {
+  if (!chatUuid.test(conversationId)) {
+    return { allowed: false, isGroup: false }
+  }
+
+  const { data: member } = await supabaseAdmin
+    .from('chat_members')
+    .select('id')
+    .eq('conversation_id', conversationId)
+    .eq('user_id', userId)
+    .maybeSingle()
+
+  const { data: convCheck } = await supabaseAdmin
+    .from('chat_conversations')
+    .select('id, type, created_by')
+    .eq('id', conversationId)
+    .maybeSingle()
+
+  if (member) {
+    return { allowed: true, isGroup: convCheck?.type === 'group' }
+  }
+
+  if (!convCheck) {
+    try {
+      await supabaseAdmin.from('chat_conversations').insert({
+        id: conversationId,
+        type: 'direct',
+        created_by: userId,
+      })
+      await supabaseAdmin.from('chat_members').insert({
+        conversation_id: conversationId,
+        user_id: userId,
+        role: 'member',
+      })
+      return { allowed: true, isGroup: false }
+    } catch {
+      return { allowed: false, isGroup: false }
+    }
+  }
+
+  if (convCheck.type === 'group') {
+    return { allowed: false, isGroup: true }
+  }
+
+  if (convCheck.created_by === userId) {
+    try {
+      await supabaseAdmin.from('chat_members').insert({
+        conversation_id: conversationId,
+        user_id: userId,
+        role: 'member',
+      })
+    } catch {}
+    return { allowed: true, isGroup: false }
+  }
+
+  const { data: existingMembers } = await supabaseAdmin
+    .from('chat_members')
+    .select('user_id')
+    .eq('conversation_id', conversationId)
+
+  if (existingMembers && existingMembers.length === 1) {
+    const peerId = existingMembers[0].user_id
+    const { data: friendships } = await supabaseAdmin
+      .from('chat_friendships')
+      .select('status')
+      .or(
+        `and(user_id.eq.${userId},friend_id.eq.${peerId}),and(user_id.eq.${peerId},friend_id.eq.${userId})`
+      )
+    const isAcceptedFriend =
+      Array.isArray(friendships) &&
+      friendships.some((f) => f.status === 'accepted') &&
+      !friendships.some((f) => f.status === 'blocked')
+    if (isAcceptedFriend) {
+      try {
+        await supabaseAdmin.from('chat_members').insert({
+          conversation_id: conversationId,
+          user_id: userId,
+          role: 'member',
+        })
+      } catch {}
+      return { allowed: true, isGroup: false }
+    }
+  }
+
+  return { allowed: false, isGroup: false }
+}
 
 function checkUploadRateLimit(userId: string, maxReqs = 20, windowMs = 60000): { allowed: boolean; retryAfter?: number } {
   const now = Date.now()
@@ -73,68 +172,25 @@ export async function POST(request: NextRequest) {
         messageId,
       } = body
 
-      if (!conversationId || typeof fileSizeBytes !== 'number') {
-        return NextResponse.json({ error: 'Thiếu conversationId hoặc fileSizeBytes' }, { status: 400 })
+      if (!conversationId || typeof fileSizeBytes !== 'number' || !Number.isFinite(fileSizeBytes) || fileSizeBytes <= 0) {
+        return NextResponse.json({ error: 'Thiếu conversationId hoặc fileSizeBytes không hợp lệ' }, { status: 400 })
       }
 
-      // Xác minh người dùng là thành viên hội thoại
-      let { data: member } = await supabaseAdmin
-        .from('chat_members')
-        .select('id')
-        .eq('conversation_id', conversationId)
-        .eq('user_id', user.id)
-        .maybeSingle()
-
-      if (!member) {
-        // Kiểm tra cuộc hội thoại
-        const { data: convCheck } = await supabaseAdmin
-          .from('chat_conversations')
-          .select('id, type')
-          .eq('id', conversationId)
-          .maybeSingle()
-
-        if (!convCheck) {
-          // Hội thoại 1-1 chưa lưu CSDL -> Tự động khởi tạo và kết nạp thành viên
-          try {
-            await supabaseAdmin.from('chat_conversations').insert({
-              id: conversationId,
-              type: 'direct',
-              created_by: user.id,
-            })
-            await supabaseAdmin.from('chat_members').insert({
-              conversation_id: conversationId,
-              user_id: user.id,
-              role: 'member',
-            })
-            member = { id: 'auto_direct_member' }
-          } catch {}
-        } else if (convCheck.type !== 'group') {
-          try {
-            await supabaseAdmin.from('chat_members').insert({
-              conversation_id: conversationId,
-              user_id: user.id,
-              role: 'member',
-            })
-            member = { id: 'auto_direct_member' }
-          } catch {}
-        } else {
-          return NextResponse.json({ error: 'Bạn không phải thành viên của cuộc hội thoại này' }, { status: 403 })
-        }
+      const access = await verifyConversationUploadAccess(supabaseAdmin, conversationId, user.id)
+      if (!access.allowed) {
+        return NextResponse.json({ error: 'Bạn không phải thành viên của cuộc hội thoại này' }, { status: 403 })
       }
 
-      // Kiểm tra hạn mức dung lượng nhóm 15GB nếu là cuộc trò chuyện nhóm
-      const { data: conv } = await supabaseAdmin
-        .from('chat_conversations')
-        .select('id, type')
-        .eq('id', conversationId)
-        .maybeSingle()
-
-      if (conv?.type === 'group') {
-        const { data: usageData } = await supabaseAdmin.rpc('get_conversation_storage_usage', {
+      // Kiểm tra hạn mức dung lượng nhóm 15GB nếu là cuộc trò chuyện nhóm (fail-closed khi RPC lỗi)
+      if (access.isGroup) {
+        const { data: usageData, error: usageErr } = await supabaseAdmin.rpc('get_conversation_storage_usage', {
           p_conversation_id: conversationId,
           p_caller_id: user.id,
         })
-        const usedBytes = Number(usageData?.used_bytes || 0)
+        if (usageErr || !usageData || usageData.success === false) {
+          return NextResponse.json({ error: 'Không thể xác minh dung lượng nhóm lúc này.' }, { status: 503 })
+        }
+        const usedBytes = Number(usageData.used_bytes || 0)
         const groupValidation = validateGroupStorageQuota(usedBytes, fileSizeBytes)
         if (!groupValidation.allowed) {
           return NextResponse.json(
@@ -178,6 +234,7 @@ export async function POST(request: NextRequest) {
           await supabaseAdmin.storage.createBucket('chat_attachments', { public: false })
         } catch {}
 
+        let usedBucket = storageBucket
         let signedUploadUrl: string | null = null
         let signedToken: string | null = null
         try {
@@ -193,6 +250,7 @@ export async function POST(request: NextRequest) {
               .from('chat_attachments')
               .createSignedUploadUrl(generatedPath)
             if (fallbackSigned) {
+              usedBucket = 'chat_attachments'
               signedUploadUrl = fallbackSigned.signedUrl
               signedToken = fallbackSigned.token
             }
@@ -206,7 +264,7 @@ export async function POST(request: NextRequest) {
           limitBytes: validation.limitBytes,
           currentTier: validation.currentTier,
           storageProvider: 'supabase_storage',
-          storageBucket,
+          storageBucket: usedBucket,
           storagePath: generatedPath,
           signedUploadUrl,
           token: signedToken,
@@ -215,8 +273,8 @@ export async function POST(request: NextRequest) {
 
       // NẾU LÀ ACTION COMPLETE_DIRECT_UPLOAD (Sau khi client đã upload blob lên Supabase Storage)
       if (action === 'complete_direct_upload') {
-        if (!storagePath) {
-          return NextResponse.json({ error: 'Thiếu storagePath của tệp đã tải lên' }, { status: 400 })
+        if (!isValidDirectStoragePath(storagePath, conversationId)) {
+          return NextResponse.json({ error: 'Đường dẫn tệp (storagePath) không hợp lệ hoặc không thuộc hội thoại này' }, { status: 400 })
         }
 
         const driveFileId = `supabase:${storagePath}`
@@ -285,47 +343,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Thiếu file dữ liệu hoặc conversationId' }, { status: 400 })
     }
 
-    // Xác minh người dùng là thành viên hội thoại
-    let { data: member } = await supabaseAdmin
-      .from('chat_members')
-      .select('id')
-      .eq('conversation_id', conversationId)
-      .eq('user_id', user.id)
-      .maybeSingle()
-
-    if (!member) {
-      const { data: convCheck } = await supabaseAdmin
-        .from('chat_conversations')
-        .select('id, type')
-        .eq('id', conversationId)
-        .maybeSingle()
-
-      if (!convCheck) {
-        try {
-          await supabaseAdmin.from('chat_conversations').insert({
-            id: conversationId,
-            type: 'direct',
-            created_by: user.id,
-          })
-          await supabaseAdmin.from('chat_members').insert({
-            conversation_id: conversationId,
-            user_id: user.id,
-            role: 'member',
-          })
-          member = { id: 'auto_direct_member' }
-        } catch {}
-      } else if (convCheck.type !== 'group') {
-        try {
-          await supabaseAdmin.from('chat_members').insert({
-            conversation_id: conversationId,
-            user_id: user.id,
-            role: 'member',
-          })
-          member = { id: 'auto_direct_member' }
-        } catch {}
-      } else {
-        return NextResponse.json({ error: 'Bạn không phải thành viên của cuộc hội thoại này' }, { status: 403 })
-      }
+    const access = await verifyConversationUploadAccess(supabaseAdmin, conversationId, user.id)
+    if (!access.allowed) {
+      return NextResponse.json({ error: 'Bạn không phải thành viên của cuộc hội thoại này' }, { status: 403 })
     }
 
     // KIỂM TRA HẠN MỨC SERVER-SIDE (TUYỆT ĐỐI KHÔNG TIN CLIENT)
@@ -350,19 +370,16 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // KIỂM TRA HẠN MỨC DUNG LƯỢNG NHÓM 15GB NẾU LÀ GROUP CONVERSATION
-    const { data: convData } = await supabaseAdmin
-      .from('chat_conversations')
-      .select('id, type')
-      .eq('id', conversationId)
-      .maybeSingle()
-
-    if (convData?.type === 'group') {
-      const { data: usageData } = await supabaseAdmin.rpc('get_conversation_storage_usage', {
+    // KIỂM TRA HẠN MỨC DUNG LƯỢNG NHÓM 15GB NẾU LÀ GROUP CONVERSATION (fail-closed khi RPC lỗi)
+    if (access.isGroup) {
+      const { data: usageData, error: usageErr } = await supabaseAdmin.rpc('get_conversation_storage_usage', {
         p_conversation_id: conversationId,
         p_caller_id: user.id,
       })
-      const usedBytes = Number(usageData?.used_bytes || 0)
+      if (usageErr || !usageData || usageData.success === false) {
+        return NextResponse.json({ error: 'Không thể xác minh dung lượng nhóm lúc này.' }, { status: 503 })
+      }
+      const usedBytes = Number(usageData.used_bytes || 0)
       const groupValidation = validateGroupStorageQuota(usedBytes, actualSizeBytes)
       if (!groupValidation.allowed) {
         return NextResponse.json(

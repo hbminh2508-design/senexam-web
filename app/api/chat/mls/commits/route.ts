@@ -16,7 +16,11 @@ export async function GET(req: Request) {
 
     const { searchParams } = new URL(req.url)
     const conversationId = searchParams.get('conversationId')
-    const sinceEpoch = parseInt(searchParams.get('sinceEpoch') || '-1', 10)
+    const rawSinceEpoch = searchParams.get('sinceEpoch')
+    const sinceEpoch = rawSinceEpoch === null || rawSinceEpoch === '' ? -1 : Number(rawSinceEpoch)
+    if (!Number.isSafeInteger(sinceEpoch) || sinceEpoch < -1) {
+      return NextResponse.json({ error: 'Tham số sinceEpoch không hợp lệ' }, { status: 400 })
+    }
     const checkWelcome = searchParams.get('welcome') === 'true'
 
     const db = getSupabaseAdmin()
@@ -37,8 +41,8 @@ export async function GET(req: Request) {
       return NextResponse.json({ success: true, welcomes: welcomeItems || [] })
     }
 
-    if (!conversationId) {
-      return NextResponse.json({ error: 'Thiếu conversationId' }, { status: 400 })
+    if (!conversationId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(conversationId)) {
+      return NextResponse.json({ error: 'conversationId không hợp lệ' }, { status: 400 })
     }
 
     // 2. Kiểm tra quyền thành viên
