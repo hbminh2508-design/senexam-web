@@ -121,15 +121,29 @@ export const ACTION_CATEGORIES: { key: ActionCategory; label: string; icon: stri
 type QuickAction = {
   key: string
   title: string
+  subtitle?: string
   description: string
   href: string
   tone: string
   badge?: string
+  ctaLabel?: string
   icon: ComponentType<{ className?: string }>
   category: 'study' | 'math_exam' | 'senai' | 'community'
 }
 
 const QUICK_ACTIONS: QuickAction[] = [
+  {
+    key: 'dhqghn-dashboard',
+    title: 'Tài liệu ĐHQGHN',
+    subtitle: 'VNU Learning Hub',
+    description: 'Kho tài liệu học tập, lý thuyết trọng tâm, ngân hàng câu hỏi và đề thi tham khảo dành cho sinh viên ĐHQGHN.',
+    href: '/dhqghn-dashboard',
+    tone: 'from-[#2563EB] via-[#0EA5E9] to-[#06B6D4]',
+    badge: 'ĐHQGHN',
+    ctaLabel: 'Truy cập',
+    icon: GraduationCap,
+    category: 'study',
+  },
   {
     key: 'new-sen-ground',
     title: 'Tạo đề, Khảo thí và Lịch sử làm bài',
@@ -346,6 +360,7 @@ function NewDashboardContent() {
   const [senaiQuotaUsed, setSenaiQuotaUsed] = useState<number>(0)
   const [senaiQuotaLimit, setSenaiQuotaLimit] = useState<number>(10)
   const [dashboardStudioEnabled, setDashboardStudioEnabled] = useState<boolean>(true)
+  const [vnuStats, setVnuStats] = useState<{ publishedCount: number; progressPercent: number | null } | null>(null)
 
   // Google link state
   const [linkedGoogle, setLinkedGoogle] = useState(false)
@@ -546,6 +561,25 @@ function NewDashboardContent() {
                 if (typeof qData.limit === 'number') setSenaiQuotaLimit(qData.limit)
               }
             }
+          } catch {}
+
+          try {
+            const token = sessData?.session?.access_token
+            fetch('/api/dhqghn/overview', {
+              headers: token ? { Authorization: `Bearer ${token}` } : {},
+            })
+              .then((r) => r.json())
+              .then((vnuRes) => {
+                if (!disposed && vnuRes?.success && Array.isArray(vnuRes.subjects)) {
+                  const pubList = vnuRes.subjects.filter((s: any) => s.status === 'published')
+                  const avgProg =
+                    pubList.length > 0
+                      ? Math.round(pubList.reduce((acc: number, s: any) => acc + (Number(s.progressPercent) || 0), 0) / pubList.length)
+                      : null
+                  setVnuStats({ publishedCount: pubList.length, progressPercent: avgProg })
+                }
+              })
+              .catch(() => {})
           } catch {}
 
           // Đồng bộ cài đặt bong bóng chat từ Supabase Cloud
@@ -1840,9 +1874,32 @@ function NewDashboardContent() {
                             <h3 className="mt-3 text-base sm:text-lg font-black leading-tight text-slate-900 dark:text-white" style={{ fontFamily: 'var(--font-newdash-heading)' }}>
                               {item.title}
                             </h3>
+                            {item.subtitle && (
+                              <p className="text-[11px] font-bold text-blue-600 dark:text-blue-400">
+                                {item.subtitle}
+                              </p>
+                            )}
                             <p className="mt-1 text-xs leading-relaxed text-[#4B5563] dark:text-slate-300 font-medium" style={{ fontFamily: 'var(--font-newdash-body)' }}>
                               {item.description}
                             </p>
+                            {item.key === 'dhqghn-dashboard' && vnuStats && (
+                              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+                                <span className="rounded-full bg-blue-500/10 text-blue-700 dark:text-blue-300 px-2 py-0.5 border border-blue-500/20">
+                                  {vnuStats.publishedCount} học phần đã xuất bản
+                                </span>
+                                {vnuStats.progressPercent !== null && (
+                                  <span className="rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 px-2 py-0.5 border border-emerald-500/20">
+                                    Tiến độ: {vnuStats.progressPercent}%
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                            {item.ctaLabel && (
+                              <div className="mt-3 inline-flex items-center gap-1 text-xs font-extrabold text-blue-600 dark:text-blue-400">
+                                <span>{item.ctaLabel}</span>
+                                <ArrowRight className="h-3.5 w-3.5" />
+                              </div>
+                            )}
                           </Wrapper>
                         )
                       })}

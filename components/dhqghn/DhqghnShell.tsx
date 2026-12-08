@@ -24,6 +24,10 @@ import {
   LogOut,
   ChevronDown,
   User,
+  ArrowLeft,
+  Target,
+  AlertTriangle,
+  Search,
 } from 'lucide-react'
 import { supabase } from '@/lib/supabaseClient'
 import { dhqghnFetch, type DhqghnActorClient } from './dhqghnClient'
@@ -45,6 +49,9 @@ const PRIMARY_NAV: NavItem[] = [
 ]
 
 const SECONDARY_NAV: NavItem[] = [
+  { label: 'Tổng ôn trước kỳ thi', href: '/dhqghn-dashboard/readiness', icon: Target, matchPrefix: '/dhqghn-dashboard/readiness' },
+  { label: 'Sổ tay lỗi sai', href: '/dhqghn-dashboard/mistakes', icon: AlertTriangle, matchPrefix: '/dhqghn-dashboard/mistakes' },
+  { label: 'Tìm kiếm kiến thức', href: '/dhqghn-dashboard/search', icon: Search, matchPrefix: '/dhqghn-dashboard/search' },
   { label: 'Tài liệu đã lưu', href: '/dhqghn-dashboard/bookmarks', icon: Bookmark, matchPrefix: '/dhqghn-dashboard/bookmarks' },
   { label: 'Tiến độ học tập', href: '/dhqghn-dashboard/progress', icon: BarChart3, matchPrefix: '/dhqghn-dashboard/progress' },
 ]
@@ -209,6 +216,18 @@ export default function DhqghnShell({ children }: { children: React.ReactNode })
         </button>
       </div>
 
+      <div className="my-2.5 border-t border-slate-200 dark:border-slate-800" />
+      <Link
+        href="/dashboard"
+        title={compact ? 'Về Dashboard SenExam' : undefined}
+        className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/70 dark:hover:text-white transition-colors ${
+          compact ? 'justify-center px-2' : ''
+        }`}
+      >
+        <ArrowLeft className="h-4 w-4 shrink-0" />
+        {!compact && <span className="truncate">Về Dashboard SenExam</span>}
+      </Link>
+
       {isStaff && (
         <>
           <div className="my-2.5 border-t border-slate-200 dark:border-slate-800" />
@@ -271,6 +290,14 @@ export default function DhqghnShell({ children }: { children: React.ReactNode })
           </div>
 
           <div className="flex items-center gap-2">
+            <Link
+              href="/dashboard"
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Dashboard SenExam</span>
+            </Link>
+
             {/* Theme Toggle */}
             <button
               type="button"
@@ -357,6 +384,14 @@ export default function DhqghnShell({ children }: { children: React.ReactNode })
                       <Bookmark className="h-3.5 w-3.5" />
                       <span>Tài liệu đã lưu</span>
                     </Link>
+                    <Link
+                      href="/dashboard"
+                      className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <ArrowLeft className="h-3.5 w-3.5" />
+                      <span>Về Dashboard SenExam</span>
+                    </Link>
+
                     {isStaff && (
                       <Link
                         href="/dhqghn-dashboard/admin"

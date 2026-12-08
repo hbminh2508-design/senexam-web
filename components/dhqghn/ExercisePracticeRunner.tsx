@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useEffect, useState, useCallback } from 'react'
+import React, { useEffect, useState, useCallback, useRef } from 'react'
 import Link from 'next/link'
 import {
   CheckSquare,
@@ -12,6 +12,8 @@ import {
   BookOpen,
   ArrowRight,
   Clock,
+  Target,
+  ShieldCheck,
 } from 'lucide-react'
 import { dhqghnFetch } from './dhqghnClient'
 import TheoryMarkdownRenderer from './TheoryMarkdownRenderer'
@@ -24,14 +26,16 @@ export default function ExercisePracticeRunner({
   subjectSlug: string
   initialLessonSlug?: string
 }) {
+  const autoLaunchedRef = useRef(false)
+
   const [meta, setMeta] = useState<any>(null)
   const [loadingMeta, setLoadingMeta] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
   // Session Config
   const [mode, setMode] = useState<
-    'random' | 'unit' | 'tag' | 'wrong' | 'bookmarked' | 'srs' | 'untested' | 'weak' | 'trap' | 'legal'
-  >(initialLessonSlug ? 'unit' : 'random')
+    'coverage' | 'random' | 'unit' | 'tag' | 'wrong' | 'bookmarked' | 'srs' | 'untested' | 'weak' | 'trap' | 'legal'
+  >(initialLessonSlug ? 'unit' : 'coverage')
   const [unitId, setUnitId] = useState('')
   const [setId, setSetId] = useState('')
   const [tag, setTag] = useState('')
@@ -44,6 +48,7 @@ export default function ExercisePracticeRunner({
   const [questions, setQuestions] = useState<any[]>([])
   const [currentIdx, setCurrentIdx] = useState(0)
   const [sessionActive, setSessionActive] = useState(false)
+  const [sessionSummary, setSessionSummary] = useState<any>(null)
   const [starting, setStarting] = useState(false)
   const [bookmarkedSet, setBookmarkedSet] = useState<Set<string>>(new Set())
 
@@ -54,6 +59,9 @@ export default function ExercisePracticeRunner({
   const [submitting, setSubmitting] = useState(false)
   const [feedback, setFeedback] = useState<any>(null)
   const [scoreStats, setScoreStats] = useState({ total: 0, correct: 0 })
+  const [sessionKuLog, setSessionKuLog] = useState<
+    Record<string, { title: string; attempts: number; correct: number; theoryHref?: string }>
+  >({})
 
   useEffect(() => {
     if (!subjectSlug) return
@@ -72,43 +80,74 @@ export default function ExercisePracticeRunner({
       .finally(() => setLoadingMeta(false))
   }, [subjectSlug, initialLessonSlug])
 
-  const startSession = async (overrideMode?: string) => {
-    setStarting(true)
-    setError(null)
-    try {
-      const activeMode = overrideMode || mode
-      const res = await dhqghnFetch(`/api/dhqghn/subjects/${subjectSlug}/exercise/session`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: activeMode,
-          unitId: activeMode === 'unit' ? unitId : '',
-          setId,
-          tag: activeMode === 'tag' ? tag : '',
-          difficulty,
-          limit,
-          shuffleOptions,
-        }),
-      })
-      const d = await res.json().catch(() => ({}))
-      if (!res.ok || !d.success) {
-        throw new Error(d.error || 'Không thể tạo phiên luyện tập')
+  const startSession = useCallback(
+    async (overrideMode?: string, extra?: { kuId?: string; qId?: string }) => {
+      setStarting(true)
+      setError(null)
+      setSessionSummary(null)
+      try {
+        const activeMode = overrideMode || mode
+        const res = await dhqghnFetch(`/api/dhqghn/subjects/${subjectSlug}/exercise/session`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: activeMode,
+            unitId: activeMode === 'unit' ? unitId : '',
+            setId,
+            tag: activeMode === 'tag' ? tag : '',
+            difficulty,
+            knowledgeUnitId: extra?.kuId || '',
+            questionId: extra?.qId || '',
+            limit,
+            shuffleOptions,
+          }),
+        })
+        const d = await res.json().catch(() => ({}))
+        if (!res.ok || !d.success) {
+          throw new Error(d.error || 'Không thể tạo phiên luyện tập')
+        }
+        setQuestions(d.questions || [])
+        setBookmarkedSet(new Set(d.bookmarkedIds || []))
+        setCurrentIdx(0)
+        setSelectedSingle('')
+        setSelectedMulti([])
+        setTextAnswer('')
+        setFeedback(null)
+        setScoreStats({ total: 0, correct: 0 })
+        setSessionKuLog({})
+        setSessionActive(true)
+      } catch (e: any) {
+        setError(e?.message || 'Lỗi bắt đầu luyện tập')
+      } finally {
+        setStarting(false)
       }
-      setQuestions(d.questions || [])
-      setBookmarkedSet(new Set(d.bookmarkedIds || []))
-      setCurrentIdx(0)
-      setSelectedSingle('')
-      setSelectedMulti([])
-      setTextAnswer('')
-      setFeedback(null)
-      setScoreStats({ total: 0, correct: 0 })
-      setSessionActive(true)
-    } catch (e: any) {
-      setError(e?.message || 'Lỗi bắt đầu luyện tập')
-    } finally {
-      setStarting(false)
+    },
+    [subjectSlug, mode, unitId, setId, tag, difficulty, limit, shuffleOptions]
+  )
+
+  useEffect(() => {
+    if (!meta?.subject || autoLaunchedRef.current) return
+    const sp = new URLSearchParams(window.location.search)
+    const qMode = sp.get('mode')
+    const qKu = sp.get('ku')
+    const qId = sp.get('questionId')
+    if (qId) {
+      autoLaunchedRef.current = true
+      startSession('random', { qId })
+    } else if (qKu) {
+      autoLaunchedRef.current = true
+      startSession('random', { kuId: qKu })
+    } else if (
+      qMode &&
+      ['coverage', 'random', 'unit', 'tag', 'wrong', 'bookmarked', 'srs', 'untested', 'weak', 'trap', 'legal'].includes(
+        qMode
+      )
+    ) {
+      autoLaunchedRef.current = true
+      setMode(qMode as any)
+      startSession(qMode)
     }
-  }
+  }, [meta, startSession])
 
   const currentQuestion = questions[currentIdx] || null
 
@@ -142,6 +181,20 @@ export default function ExercisePracticeRunner({
           total: prev.total + 1,
           correct: prev.correct + (d.isCorrect ? 1 : 0),
         }))
+        const kuId = currentQuestion.knowledgeUnitId || 'general'
+        const kuTitle = currentQuestion.knowledgeUnitTitle || 'Kiến thức chung'
+        setSessionKuLog((prev) => {
+          const cur = prev[kuId] || { title: kuTitle, attempts: 0, correct: 0 }
+          return {
+            ...prev,
+            [kuId]: {
+              title: cur.title,
+              attempts: cur.attempts + 1,
+              correct: cur.correct + (d.isCorrect ? 1 : 0),
+              theoryHref: d.theoryArticle?.href || cur.theoryHref,
+            },
+          }
+        })
       }
     } finally {
       setSubmitting(false)
@@ -268,11 +321,79 @@ export default function ExercisePracticeRunner({
             Học phần này chưa có câu hỏi ôn tập được xuất bản. Bạn có thể quay lại sau hoặc xem phần Lý thuyết / Đề kiểm tra.
           </p>
         </div>
+      ) : sessionSummary ? (
+        /* Session Completion Matrix Summary */
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-slate-100 dark:border-slate-800 pb-4">
+            <div>
+              <h2 className="flex items-center gap-2 text-lg font-bold text-slate-900 dark:text-white">
+                <ShieldCheck className="h-5 w-5 text-blue-600" />
+                <span>Tổng kết phiên ôn tập</span>
+              </h2>
+              <p className="text-xs text-slate-500">
+                Đạt <strong>{sessionSummary.correct}/{sessionSummary.total}</strong> câu ({sessionSummary.total > 0 ? Math.round((sessionSummary.correct / sessionSummary.total) * 100) : 0}%) trên{' '}
+                <strong>{sessionSummary.kus.length}</strong> đơn vị kiến thức.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => startSession('coverage')}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white"
+              >
+                <Target className="h-3.5 w-3.5" />
+                <span>Luyện tập tiếp phần còn thiếu</span>
+              </button>
+              <Link
+                href="/dhqghn-dashboard/readiness"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200"
+              >
+                <span>Tổng ôn trước kỳ thi</span>
+              </Link>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 text-xs">
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 dark:border-emerald-900 dark:bg-emerald-950/20 p-3.5 space-y-1.5">
+              <div className="font-bold text-emerald-700 dark:text-emerald-300">
+                Mục làm tốt trong phiên ({sessionSummary.strongKus.length})
+              </div>
+              {sessionSummary.strongKus.map((k: any, i: number) => (
+                <div key={i} className="text-slate-700 dark:text-slate-200">
+                  • {k.title} ({k.correct}/{k.attempts})
+                </div>
+              ))}
+              {sessionSummary.strongKus.length === 0 && (
+                <div className="text-slate-500">Chưa có mục đạt 100% ở phiên này.</div>
+              )}
+            </div>
+
+            <div className="rounded-lg border border-rose-200 bg-rose-50/50 dark:border-rose-900 dark:bg-rose-950/20 p-3.5 space-y-1.5">
+              <div className="font-bold text-rose-700 dark:text-rose-300">
+                Mục cần đọc lại & củng cố ({sessionSummary.weakKus.length})
+              </div>
+              {sessionSummary.weakKus.map((k: any, i: number) => (
+                <div key={i} className="flex items-center justify-between gap-2 text-slate-700 dark:text-slate-200">
+                  <span>• {k.title} ({k.correct}/{k.attempts})</span>
+                  {k.theoryHref && (
+                    <Link href={k.theoryHref} className="text-blue-600 hover:underline shrink-0">
+                      Đọc lại →
+                    </Link>
+                  )}
+                </div>
+              ))}
+              {sessionSummary.weakKus.length === 0 && (
+                <div className="text-emerald-700 dark:text-emerald-300">Không có lỗi sai trong phiên này!</div>
+              )}
+            </div>
+          </div>
+        </div>
       ) : !sessionActive ? (
         /* Practice Launcher */
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-5">
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             {[
+              { id: 'coverage', label: 'Ôn không bỏ sót kiến thức' },
               { id: 'random', label: 'Ngẫu nhiên' },
               { id: 'unit', label: `Theo ${subject.unit_label}` },
               { id: 'tag', label: 'Theo chủ đề' },
@@ -637,13 +758,25 @@ export default function ExercisePracticeRunner({
                     )}
 
                     {feedback.theoryArticle && (
-                      <Link
-                        href={feedback.theoryArticle.href}
-                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 hover:underline pt-1"
-                      >
-                        <BookOpen className="h-3.5 w-3.5" />
-                        <span>Xem lại lý thuyết: {feedback.theoryArticle.title}</span>
-                      </Link>
+                      <div className="flex flex-wrap items-center gap-3 pt-1">
+                        <Link
+                          href={feedback.theoryArticle.href}
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 hover:underline"
+                        >
+                          <BookOpen className="h-3.5 w-3.5" />
+                          <span>Xem lại lý thuyết: {feedback.theoryArticle.title}</span>
+                        </Link>
+                        {!feedback.isCorrect && feedback.equivalentQuestionId && (
+                          <button
+                            type="button"
+                            onClick={() => startSession('random', { qId: feedback.equivalentQuestionId })}
+                            className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700 hover:bg-blue-100"
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                            <span>Thử câu tương đương cùng mục</span>
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
 
@@ -660,7 +793,16 @@ export default function ExercisePracticeRunner({
                     ) : (
                       <button
                         type="button"
-                        onClick={() => setSessionActive(false)}
+                        onClick={() => {
+                          const kus = Object.values(sessionKuLog)
+                          setSessionSummary({
+                            ...scoreStats,
+                            kus,
+                            strongKus: kus.filter((k) => k.correct === k.attempts),
+                            weakKus: kus.filter((k) => k.correct < k.attempts),
+                          })
+                          setSessionActive(false)
+                        }}
                         className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 dark:bg-blue-600 px-4 py-2 text-xs font-semibold text-white"
                       >
                         <span>Hoàn thành phiên ôn tập ({scoreStats.correct}/{scoreStats.total})</span>

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin'
 import { getDhqghnActor } from '@/lib/dhqghnAuth'
-import { stripQuestionAnswersForStudent } from '@/lib/dhqghnUtils'
+import { stripQuestionAnswersForStudent, selectCoveragePracticeQuestions } from '@/lib/dhqghnUtils'
 
 export const dynamic = 'force-dynamic'
 
@@ -18,6 +18,8 @@ export async function POST(
       setId = '',
       tag = '',
       difficulty = '',
+      knowledgeUnitId = '',
+      questionId = '',
       limit = 20,
       shuffleOptions = false,
     } = body || {}
@@ -40,7 +42,18 @@ export async function POST(
 
     let filterQuestionIds: string[] | null = null
 
-    if (mode === 'wrong' || mode === 'bookmarked' || mode === 'srs' || mode === 'untested' || mode === 'weak') {
+    if (questionId) {
+      filterQuestionIds = [questionId]
+    } else if (knowledgeUnitId) {
+      const { data: qm } = await db
+        .from('vnu_question_knowledge_mappings')
+        .select('question_id')
+        .eq('knowledge_unit_id', knowledgeUnitId)
+      filterQuestionIds = (qm || []).map((r: any) => r.question_id)
+      if (filterQuestionIds && filterQuestionIds.length === 0) {
+        return NextResponse.json({ success: true, questions: [], bookmarkedIds: [] })
+      }
+    } else if (mode === 'wrong' || mode === 'bookmarked' || mode === 'srs' || mode === 'untested' || mode === 'weak') {
       if (!actor) {
         return NextResponse.json(
           { error: 'Vui lòng đăng nhập để sử dụng chế độ ôn tập cá nhân hóa.' },
@@ -116,7 +129,7 @@ export async function POST(
 
     let query = db
       .from('vnu_questions')
-      .select('id, subject_id, unit_id, theory_article_id, question_type, stem_md, image_url, difficulty, tags, created_at')
+      .select('id, subject_id, unit_id, theory_article_id, question_type, stem_md, image_url, difficulty, cognitive_level, tags, created_at')
       .eq('subject_id', subject.id)
       .is('deleted_at', null)
       .eq('status', 'published')
@@ -132,10 +145,78 @@ export async function POST(
     }
 
     let selected = rows || []
-    if (mode === 'random') {
-      selected = [...selected].sort(() => Math.random() - 0.5)
+
+    // Fetch KU mappings for all candidate questions so session & coverage summary work seamlessly
+    const allCandIds = selected.map((q: any) => q.id)
+    const { data: allMappings } = allCandIds.length
+      ? await db
+          .from('vnu_question_knowledge_mappings')
+          .select('question_id, knowledge_unit_id, cognitive_level')
+          .in('question_id', allCandIds)
+      : { data: [] }
+
+    const { data: subjectKus } = await db
+      .from('vnu_knowledge_units')
+      .select('*')
+      .eq('subject_id', subject.id)
+      .eq('status', 'published')
+      .is('deleted_at', null)
+
+    const kuTitleMap: Record<string, string> = {}
+    for (const k of subjectKus || []) kuTitleMap[k.id] = k.title
+    const kuByQuestionMap: Record<string, { id: string; title: string }> = {}
+    for (const m of allMappings || []) {
+      if (!kuByQuestionMap[m.question_id]) {
+        kuByQuestionMap[m.question_id] = { id: m.knowledge_unit_id, title: kuTitleMap[m.knowledge_unit_id] || '' }
+      }
     }
-    selected = selected.slice(0, safeLimit)
+
+    if (mode === 'coverage') {
+      let masteryMap: Record<string, any> = {}
+      const completedArticleIds = new Set<string>()
+      const reviewQueueMap: Record<string, any> = {}
+      const recentCorrectIds = new Set<string>()
+
+      const { data: theoryMappings } = await db
+        .from('vnu_theory_knowledge_mappings')
+        .select('theory_article_id, knowledge_unit_id')
+
+      if (actor) {
+        const [{ data: mRows }, { data: pRows }, { data: rqRows }, { data: recRows }] = await Promise.all([
+          db.from('vnu_user_mastery').select('*').eq('user_id', actor.id).eq('subject_id', subject.id),
+          db.from('vnu_user_progress').select('article_id').eq('user_id', actor.id).eq('subject_id', subject.id).eq('is_completed', true),
+          db.from('vnu_review_queue').select('*').eq('user_id', actor.id).eq('subject_id', subject.id),
+          db
+            .from('vnu_user_attempts')
+            .select('question_id, is_correct')
+            .eq('user_id', actor.id)
+            .eq('subject_id', subject.id)
+            .eq('is_correct', true)
+            .order('created_at', { ascending: false })
+            .limit(40),
+        ])
+        for (const m of mRows || []) masteryMap[m.knowledge_unit_id] = m
+        for (const p of pRows || []) completedArticleIds.add(p.article_id)
+        for (const rq of rqRows || []) if (rq.knowledge_unit_id) reviewQueueMap[rq.knowledge_unit_id] = rq
+        for (const rc of recRows || []) recentCorrectIds.add(rc.question_id)
+      }
+
+      selected = selectCoveragePracticeQuestions({
+        questions: selected,
+        knowledgeUnits: subjectKus || [],
+        questionMappings: allMappings || [],
+        masteryMap,
+        completedArticleIds,
+        theoryMappings: theoryMappings || [],
+        reviewQueueMap,
+        recentCorrectIds,
+        limit: safeLimit,
+      })
+    } else if (mode === 'random') {
+      selected = [...selected].sort(() => Math.random() - 0.5).slice(0, safeLimit)
+    } else {
+      selected = selected.slice(0, safeLimit)
+    }
 
     const qIds = selected.map((q: any) => q.id)
     const optionsByQuestion: Record<string, any[]> = {}
@@ -167,7 +248,13 @@ export async function POST(
     const sanitizedQuestions = selected.map((q: any) => {
       const opts = optionsByQuestion[q.id] || []
       const finalOpts = shuffleOptions ? [...opts].sort(() => Math.random() - 0.5) : opts
-      return stripQuestionAnswersForStudent(q, finalOpts)
+      const base = stripQuestionAnswersForStudent(q, finalOpts)
+      return {
+        ...base,
+        cognitive_level: q.cognitive_level || 'understand',
+        knowledgeUnitId: kuByQuestionMap[q.id]?.id || null,
+        knowledgeUnitTitle: kuByQuestionMap[q.id]?.title || '',
+      }
     })
 
     return NextResponse.json({

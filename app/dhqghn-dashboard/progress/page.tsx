@@ -128,9 +128,16 @@ export default function DhqghnProgressPage() {
                 </Link>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
                 <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-3">
-                  <div className="text-[11px] text-slate-500">1. Đọc lý thuyết</div>
+                  <div className="text-[11px] text-slate-500">1. Bao phủ tài liệu</div>
+                  <div className="mt-1 text-xl font-bold text-slate-900 dark:text-white">
+                    {readiness.metrics.documentCoveragePercent ?? readiness.metrics.coveragePercent}%
+                  </div>
+                  <div className="text-[11px] text-slate-500">Mục kiến thức đối chiếu</div>
+                </div>
+                <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-3">
+                  <div className="text-[11px] text-slate-500">2. Đọc lý thuyết</div>
                   <div className="mt-1 text-xl font-bold text-slate-900 dark:text-white">
                     {readiness.metrics.readingPercent}%
                   </div>
@@ -139,23 +146,30 @@ export default function DhqghnProgressPage() {
                   </div>
                 </div>
                 <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-3">
-                  <div className="text-[11px] text-slate-500">2. Làm chủ kiến thức</div>
-                  <div className="mt-1 text-xl font-bold text-emerald-600">
-                    {readiness.metrics.masteryPercent}%
+                  <div className="text-[11px] text-slate-500">3. Đã được kiểm tra</div>
+                  <div className="mt-1 text-xl font-bold text-blue-600">
+                    {readiness.metrics.testedPercent ?? 0}%
                   </div>
                   <div className="text-[11px] text-slate-500">
-                    {readiness.metrics.masteredCount}/{readiness.metrics.totalKnowledgeUnits} đơn vị kiến thức vững
+                    {readiness.metrics.dueQueueCount} mục đến hạn ôn SRS
                   </div>
                 </div>
                 <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-3">
-                  <div className="text-[11px] text-slate-500">3. Bao phủ đã kiểm tra</div>
-                  <div className="mt-1 text-xl font-bold text-blue-600">
-                    {readiness.metrics.coveragePercent}%
+                  <div className="text-[11px] text-slate-500">4. Mức độ nắm vững</div>
+                  <div className="mt-1 text-xl font-bold text-emerald-600">
+                    {readiness.metrics.masteryPercent === null || readiness.metrics.masteryPercent === undefined
+                      ? 'Chưa đủ dữ liệu'
+                      : `${readiness.metrics.masteryPercent}%`}
                   </div>
                   <div className="text-[11px] text-slate-500">
-                    {readiness.metrics.dueQueueCount} mục đến hạn ôn tập SRS
+                    {readiness.metrics.masteredCount}/{readiness.metrics.totalKnowledgeUnits} mục đạt chuẩn vững
                   </div>
                 </div>
+              </div>
+              <div className="flex justify-end">
+                <Link href="/dhqghn-dashboard/readiness" className="text-xs font-semibold text-blue-600 hover:underline">
+                  Mở trang Tổng ôn trước kỳ thi →
+                </Link>
               </div>
 
               <div className="grid grid-cols-1 gap-3 md:grid-cols-3 text-xs">

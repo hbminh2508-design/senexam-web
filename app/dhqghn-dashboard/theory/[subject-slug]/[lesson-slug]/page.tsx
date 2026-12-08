@@ -23,10 +23,25 @@ import {
   Eye,
   EyeOff,
   Target,
+  SlidersHorizontal,
+  ArrowUp,
+  Layers,
 } from 'lucide-react'
 import { dhqghnFetch } from '@/components/dhqghn/dhqghnClient'
 import TheoryMarkdownRenderer, { extractTocHeadings } from '@/components/dhqghn/TheoryMarkdownRenderer'
 import LegalArticleDrawer from '@/components/dhqghn/LegalArticleDrawer'
+import InlineSectionQuiz from '@/components/dhqghn/InlineSectionQuiz'
+import { slugifyVi, stripVietnameseDiacritics } from '@/lib/dhqghnUtils'
+
+const DEFAULT_DISPLAY_PREFS = {
+  show_sources: false,
+  show_editorial_highlights: true,
+  show_personal_highlights: true,
+  show_examples: true,
+  show_trap_notes: true,
+  show_inline_quizzes: true,
+  focus_mode: false,
+}
 
 export default function DhqghnLessonReaderPage() {
   const params = useParams()
@@ -45,22 +60,79 @@ export default function DhqghnLessonReaderPage() {
   const [noteContent, setNoteContent] = useState('')
   const [noteSavedMsg, setNoteSavedMsg] = useState('')
   const [fontScale, setFontScale] = useState<'sm' | 'base' | 'lg' | 'xl'>('base')
-  const [focusMode, setFocusMode] = useState(false)
+  const [displayPrefs, setDisplayPrefs] = useState(DEFAULT_DISPLAY_PREFS)
+  const [prefsBarOpen, setPrefsBarOpen] = useState(false)
+  const [studyMode, setStudyMode] = useState<'full' | 'focus' | 'trap' | 'weak' | 'recall'>('full')
+  const [revealedRecallIds, setRevealedRecallIds] = useState<Record<string, boolean>>({})
   const [selectedSnippet, setSelectedSnippet] = useState('')
   const [highlightColor, setHighlightColor] = useState<'yellow' | 'blue' | 'green' | 'pink'>('yellow')
   const [typedEditorialHighlights, setTypedEditorialHighlights] = useState<any[]>([])
   const [knowledgeUnits, setKnowledgeUnits] = useState<any[]>([])
+  const [inlineQuestionsByKu, setInlineQuestionsByKu] = useState<Record<string, any[]>>({})
+  const [comingSoonUnitsCount, setComingSoonUnitsCount] = useState(0)
   const [learningObjectives, setLearningObjectives] = useState<any[]>([])
   const [legalArticles, setLegalArticles] = useState<any[]>([])
-  const [showEditorialCues, setShowEditorialCues] = useState(true)
   const [editorialFilter, setEditorialFilter] = useState<'all' | 'focus' | 'trap' | 'legal'>('all')
   const [lessonSearch, setLessonSearch] = useState('')
   const [activeCiteKey, setActiveCiteKey] = useState<string | null>(null)
+  const [showBackTop, setShowBackTop] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
+  const focusMode = displayPrefs.focus_mode
+  const showEditorialCues = displayPrefs.show_editorial_highlights
+
   const contentRef = useRef<HTMLDivElement>(null)
   const restoredScrollRef = useRef(false)
+
+  useEffect(() => {
+    const qParam = new URLSearchParams(window.location.search).get('q')
+    if (qParam) setLessonSearch(qParam)
+  }, [])
+
+  useEffect(() => {
+    const onScroll = () => setShowBackTop(window.scrollY > 450)
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [])
+
+  useEffect(() => {
+    try {
+      const savedPrefs = localStorage.getItem('sen_dhqghn_display_prefs_v1')
+      if (savedPrefs) {
+        setDisplayPrefs((prev) => ({ ...prev, ...JSON.parse(savedPrefs) }))
+      }
+    } catch {}
+    dhqghnFetch('/api/dhqghn/me/preferences')
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.success && d.authenticated && d.preferences) {
+          setDisplayPrefs((prev) => {
+            const merged = { ...prev, ...d.preferences }
+            try {
+              localStorage.setItem('sen_dhqghn_display_prefs_v1', JSON.stringify(merged))
+            } catch {}
+            return merged
+          })
+        }
+      })
+      .catch(() => {})
+  }, [])
+
+  const updateDisplayPref = useCallback(async (patch: Partial<typeof DEFAULT_DISPLAY_PREFS>) => {
+    setDisplayPrefs((prev) => {
+      const next = { ...prev, ...patch }
+      try {
+        localStorage.setItem('sen_dhqghn_display_prefs_v1', JSON.stringify(next))
+      } catch {}
+      dhqghnFetch('/api/dhqghn/me/preferences', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(next),
+      }).catch(() => {})
+      return next
+    })
+  }, [])
 
   useEffect(() => {
     try {
@@ -93,6 +165,8 @@ export default function DhqghnLessonReaderPage() {
         setHighlights(d.highlights || [])
         setTypedEditorialHighlights(d.editorialHighlights || [])
         setKnowledgeUnits(d.knowledgeUnits || [])
+        setInlineQuestionsByKu(d.inlineQuestionsByKu || {})
+        setComingSoonUnitsCount(d.studentCoverageSummary?.comingSoonUnitsCount || 0)
         setLearningObjectives(d.learningObjectives || [])
         setLegalArticles(d.legalArticles || [])
         setNoteContent(d.note?.content || '')
@@ -130,6 +204,43 @@ export default function DhqghnLessonReaderPage() {
   }, [article?.id, subject?.id])
 
   const toc = useMemo(() => extractTocHeadings(article?.content_md || ''), [article?.content_md])
+
+  const parsedSections = useMemo(() => {
+    const md = String(article?.content_md || '')
+    if (!md.trim()) return []
+    const chunks = md.split(/\n(?=##\s+)/)
+    return chunks.map((chunk, idx) => {
+      const m = chunk.match(/^##\s+(.+)$/m)
+      const heading = m ? m[1].trim() : ''
+      const headingSlug = heading ? slugifyVi(heading) : `section-${idx}`
+      const matchedKu = heading
+        ? knowledgeUnits.find((k) => {
+            const kt = stripVietnameseDiacritics(k.title)
+            const ht = stripVietnameseDiacritics(heading)
+            return kt === ht || ht.includes(kt) || kt.includes(ht)
+          })
+        : null
+      return {
+        key: `${headingSlug}-${idx}`,
+        heading,
+        headingSlug,
+        markdown: chunk,
+        ku: matchedKu || null,
+      }
+    })
+  }, [article?.content_md, knowledgeUnits])
+
+  const reloadLessonData = useCallback(() => {
+    if (!subjectSlug || !lessonSlug) return
+    dhqghnFetch(`/api/dhqghn/subjects/${subjectSlug}/theory/${lessonSlug}`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.success) {
+          setKnowledgeUnits(d.knowledgeUnits || [])
+        }
+      })
+      .catch(() => {})
+  }, [subjectSlug, lessonSlug])
 
   const handleToggleCompleted = async () => {
     if (!article || !subject) return
@@ -279,7 +390,7 @@ export default function DhqghnLessonReaderPage() {
 
             <button
               type="button"
-              onClick={() => setFocusMode((v) => !v)}
+              onClick={() => updateDisplayPref({ focus_mode: !focusMode })}
               className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold ${
                 focusMode
                   ? 'border-blue-600 bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
@@ -292,15 +403,15 @@ export default function DhqghnLessonReaderPage() {
 
             <button
               type="button"
-              onClick={() => setShowEditorialCues((v) => !v)}
+              onClick={() => setPrefsBarOpen((v) => !v)}
               className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold ${
-                showEditorialCues
-                  ? 'border-amber-500 bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-200'
-                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                prefsBarOpen
+                  ? 'border-blue-600 bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
+                  : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
               }`}
             >
-              {showEditorialCues ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-              <span>Highlight trọng tâm</span>
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>Hiển thị</span>
             </button>
 
             <Link
@@ -337,6 +448,61 @@ export default function DhqghnLessonReaderPage() {
               <span>{isCompleted ? 'Đã đọc xong' : 'Đánh dấu đã đọc'}</span>
             </button>
           </div>
+        </div>
+
+        {/* Display Preferences Compact Strip */}
+        {prefsBarOpen && (
+          <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 dark:border-slate-800 pt-3 text-xs">
+            {[
+              { key: 'show_sources', label: 'Nguồn tham khảo' },
+              { key: 'show_editorial_highlights', label: 'Highlight đề cử' },
+              { key: 'show_personal_highlights', label: 'Highlight cá nhân' },
+              { key: 'show_examples', label: 'Ví dụ minh họa' },
+              { key: 'show_trap_notes', label: 'Lưu ý dễ nhầm' },
+              { key: 'show_inline_quizzes', label: 'Tự kiểm tra trong bài' },
+            ].map((opt) => {
+              const active = Boolean((displayPrefs as any)[opt.key])
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => updateDisplayPref({ [opt.key]: !active } as any)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-medium transition ${
+                    active
+                      ? 'border-blue-600 bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300'
+                      : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {active ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+                  <span>{opt.label}</span>
+                </button>
+              )
+            })}
+          </div>
+        )}
+
+        {/* 5 Study Mode Tabs */}
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 dark:border-slate-800 pt-3 text-xs">
+          {[
+            { id: 'full', label: 'Học đầy đủ' },
+            { id: 'focus', label: 'Ôn trọng tâm' },
+            { id: 'trap', label: 'Ôn kiến thức dễ nhầm' },
+            { id: 'weak', label: 'Ôn kiến thức còn yếu' },
+            { id: 'recall', label: 'Ghi nhớ chủ động' },
+          ].map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => setStudyMode(m.id as any)}
+              className={`rounded-lg px-3 py-1.5 font-semibold transition ${
+                studyMode === m.id
+                  ? 'bg-slate-900 text-white dark:bg-blue-600'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
+              }`}
+            >
+              {m.label}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -493,18 +659,214 @@ export default function DhqghnLessonReaderPage() {
             </section>
           )}
 
-          {/* Markdown Content */}
-          <article
-            ref={contentRef}
-            onMouseUp={handleMouseUpSelection}
-            className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-8"
-          >
-            <TheoryMarkdownRenderer
-              content={article.content_md || ''}
-              fontScale={fontScale}
-              onOpenLegalCite={(key) => setActiveCiteKey(key)}
-            />
-          </article>
+          {/* Markdown Content / Study Modes */}
+          {studyMode === 'full' ? (
+            <article
+              ref={contentRef}
+              onMouseUp={handleMouseUpSelection}
+              className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-8"
+            >
+              <div className="mx-auto max-w-[74ch]">
+                {parsedSections.map((sec) => (
+                  <div key={sec.key} className="mb-2">
+                    <TheoryMarkdownRenderer
+                      content={sec.markdown}
+                      fontScale={fontScale}
+                      onOpenLegalCite={(key) => setActiveCiteKey(key)}
+                      showSources={displayPrefs.show_sources}
+                      showExamples={displayPrefs.show_examples}
+                      showTrapNotes={displayPrefs.show_trap_notes}
+                    />
+                    {displayPrefs.show_inline_quizzes &&
+                      sec.ku &&
+                      (inlineQuestionsByKu[sec.ku.id] || []).length > 0 && (
+                        <InlineSectionQuiz
+                          kuTitle={sec.ku.title}
+                          sectionAnchor={sec.headingSlug}
+                          questions={inlineQuestionsByKu[sec.ku.id]}
+                          onOpenLegalCite={(key) => setActiveCiteKey(key)}
+                          onAttemptRecorded={reloadLessonData}
+                        />
+                      )}
+                  </div>
+                ))}
+              </div>
+            </article>
+          ) : studyMode === 'focus' ? (
+            <section className="rounded-xl border border-amber-200 dark:border-amber-900 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+                <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                  Chế độ Ôn trọng tâm — Các điểm cốt lõi cần nhớ
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setStudyMode('full')}
+                  className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+                >
+                  Quay lại Học đầy đủ
+                </button>
+              </div>
+              <div className="space-y-2.5">
+                {typedEditorialHighlights
+                  .filter((h) => h.highlight_type === 'focus' || h.highlight_type === 'legal')
+                  .map((h) => (
+                    <div
+                      key={h.id}
+                      className={`rounded-lg border p-3 text-sm ${
+                        h.highlight_type === 'legal'
+                          ? 'border-sky-200 bg-sky-50/70 dark:border-sky-900 dark:bg-sky-950/30'
+                          : 'border-amber-200 bg-amber-50/70 dark:border-amber-900 dark:bg-amber-950/30'
+                      }`}
+                    >
+                      <div className="font-semibold text-slate-900 dark:text-white">{h.excerpt}</div>
+                      {h.reason && <div className="mt-1 text-xs text-slate-600 dark:text-slate-300">{h.reason}</div>}
+                    </div>
+                  ))}
+              </div>
+            </section>
+          ) : studyMode === 'trap' ? (
+            <section className="rounded-xl border border-rose-200 dark:border-rose-900 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+                <h2 className="text-base font-bold text-rose-800 dark:text-rose-300">
+                  Chế độ Ôn kiến thức dễ nhầm, ngoại lệ & bảng so sánh
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setStudyMode('full')}
+                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                >
+                  Quay lại Học đầy đủ
+                </button>
+              </div>
+              <div className="space-y-2.5">
+                {typedEditorialHighlights
+                  .filter((h) => h.highlight_type === 'trap')
+                  .map((h) => (
+                    <div
+                      key={h.id}
+                      className="rounded-lg border border-rose-200 bg-rose-50/70 dark:border-rose-900 dark:bg-rose-950/30 p-3 text-sm"
+                    >
+                      <div className="font-semibold text-rose-950 dark:text-rose-100">{h.excerpt}</div>
+                      {h.reason && <div className="mt-1 text-xs text-rose-800 dark:text-rose-300">{h.reason}</div>}
+                    </div>
+                  ))}
+              </div>
+              {parsedSections
+                .filter((s) => s.heading.includes('Bảng tổng hợp'))
+                .map((s) => (
+                  <div key={s.key} className="pt-2">
+                    <TheoryMarkdownRenderer
+                      content={s.markdown}
+                      fontScale={fontScale}
+                      onOpenLegalCite={(key) => setActiveCiteKey(key)}
+                      showSources={displayPrefs.show_sources}
+                    />
+                  </div>
+                ))}
+            </section>
+          ) : studyMode === 'weak' ? (
+            <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+                <div>
+                  <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                    Chế độ Ôn kiến thức còn yếu & chưa kiểm tra
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Lọc các mục bạn trả lời sai hoặc chưa đạt mức nắm vững trong bài học này.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setStudyMode('full')}
+                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                >
+                  Quay lại Học đầy đủ
+                </button>
+              </div>
+              {knowledgeUnits
+                .filter((k) => !k.mastery || k.mastery.status !== 'mastered')
+                .map((k) => (
+                  <div key={k.id} className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-slate-900 dark:text-white">{k.title}</span>
+                      <span className="rounded bg-amber-50 dark:bg-amber-950/40 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                        {!k.mastery || k.mastery.attempts_count === 0
+                          ? 'Chưa đủ dữ liệu kiểm tra'
+                          : `Mức độ đúng: ${k.mastery.mastery_score}% (${k.mastery.correct_count}/${k.mastery.attempts_count})`}
+                      </span>
+                    </div>
+                    {(inlineQuestionsByKu[k.id] || []).length > 0 && (
+                      <InlineSectionQuiz
+                        kuTitle={k.title}
+                        sectionAnchor={slugifyVi(k.title)}
+                        questions={inlineQuestionsByKu[k.id]}
+                        onOpenLegalCite={(key) => setActiveCiteKey(key)}
+                        onAttemptRecorded={reloadLessonData}
+                      />
+                    )}
+                  </div>
+                ))}
+            </section>
+          ) : (
+            <section className="rounded-xl border border-blue-200 dark:border-blue-900 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+                <div>
+                  <h2 className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">
+                    <Layers className="h-4 w-4 text-blue-600" />
+                    <span>Ghi nhớ chủ động (Active Recall theo từng mục kiến thức)</span>
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Tự nhắc lại dấu hiệu nhận diện, điều kiện và điểm phân biệt trước khi nhấn mở gợi ý kiểm chứng.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setStudyMode('full')}
+                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                >
+                  Quay lại Học đầy đủ
+                </button>
+              </div>
+              <div className="space-y-3">
+                {knowledgeUnits.map((ku) => {
+                  const isShown = Boolean(revealedRecallIds[ku.id])
+                  const secMatch = parsedSections.find((s) => s.ku?.id === ku.id)
+                  return (
+                    <div key={ku.id} className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="font-bold text-sm text-slate-900 dark:text-white">{ku.title}</div>
+                        <button
+                          type="button"
+                          onClick={() => setRevealedRecallIds((prev) => ({ ...prev, [ku.id]: !isShown }))}
+                          className="rounded-lg bg-blue-600 hover:bg-blue-700 px-3 py-1 text-xs font-semibold text-white"
+                        >
+                          {isShown ? 'Che đáp án lại' : 'Hiện định nghĩa & dấu hiệu'}
+                        </button>
+                      </div>
+                      {isShown && secMatch && (
+                        <div className="border-t border-slate-100 dark:border-slate-800 pt-2">
+                          <TheoryMarkdownRenderer
+                            content={secMatch.markdown.replace(/^##\s+.+$/m, '')}
+                            fontScale="sm"
+                            onOpenLegalCite={(key) => setActiveCiteKey(key)}
+                            showSources={false}
+                            showExamples={displayPrefs.show_examples}
+                            showTrapNotes={displayPrefs.show_trap_notes}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            </section>
+          )}
+
+          {comingSoonUnitsCount > 0 && (
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 px-4 py-2.5 text-xs text-slate-600 dark:text-slate-400">
+              Lưu ý phạm vi học phần: hiện còn <strong>{comingSoonUnitsCount}</strong> nội dung cuối kỳ ở trạng thái Coming soon và đang chờ ban biên tập hoàn thiện.
+            </div>
+          )}
 
           {/* Referenced Legal Articles Quick Access */}
           {legalArticles.length > 0 && (
@@ -607,10 +969,12 @@ export default function DhqghnLessonReaderPage() {
                                 <AlertTriangle className="h-3 w-3" /> Dễ nhầm
                               </span>
                             )}
-                            {ku.mastery?.attempts_count > 0 && (
+                            {ku.mastery?.attempts_count > 0 ? (
                               <span>
                                 Đúng {ku.mastery.correct_count}/{ku.mastery.attempts_count} ({ku.mastery.mastery_score}%)
                               </span>
+                            ) : (
+                              <span>Chưa đủ dữ liệu đánh giá nắm vững</span>
                             )}
                           </div>
                         </div>
@@ -625,32 +989,54 @@ export default function DhqghnLessonReaderPage() {
             </section>
           )}
 
-          {/* Sources */}
+          {/* Sources (Respects user preference, default collapsed cleanly without extra whitespace) */}
           {sources.length > 0 && (
-            <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-2.5">
-              <h2 className="text-sm font-bold text-slate-900 dark:text-white">Nguồn tài liệu tham khảo</h2>
-              <ul className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
-                {sources.map((src) => (
-                  <li key={src.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2 last:border-none last:pb-0">
-                    <div>
-                      <span className="font-semibold text-slate-800 dark:text-slate-100">{src.title}</span>
-                      {src.author_or_org && <span> — {src.author_or_org}</span>}
-                      {src.published_year && <span> ({src.published_year})</span>}
-                    </div>
-                    {src.url_or_file && (
-                      <a
-                        href={src.url_or_file}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-blue-600 hover:underline"
-                      >
-                        Mở nguồn <ExternalLink className="h-3 w-3" />
-                      </a>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </section>
+            displayPrefs.show_sources ? (
+              <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-white">Nguồn tài liệu tham khảo ({sources.length})</h2>
+                  <button
+                    type="button"
+                    onClick={() => updateDisplayPref({ show_sources: false })}
+                    className="text-xs font-semibold text-slate-500 hover:text-slate-800"
+                  >
+                    Thu gọn nguồn
+                  </button>
+                </div>
+                <ul className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
+                  {sources.map((src) => (
+                    <li key={src.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2 last:border-none last:pb-0">
+                      <div>
+                        <span className="font-semibold text-slate-800 dark:text-slate-100">{src.title}</span>
+                        {src.author_or_org && <span> — {src.author_or_org}</span>}
+                        {src.published_year && <span> ({src.published_year})</span>}
+                      </div>
+                      {src.url_or_file && (
+                        <a
+                          href={src.url_or_file}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-blue-600 hover:underline"
+                        >
+                          Mở nguồn <ExternalLink className="h-3 w-3" />
+                        </a>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : (
+              <div className="flex items-center justify-between rounded-lg border border-slate-200/70 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 px-3.5 py-2 text-xs text-slate-500 dark:text-slate-400">
+                <span>Đang ẩn {sources.length} nguồn tham khảo biên soạn</span>
+                <button
+                  type="button"
+                  onClick={() => updateDisplayPref({ show_sources: true })}
+                  className="font-semibold text-blue-600 hover:underline"
+                >
+                  Hiển thị nguồn
+                </button>
+              </div>
+            )
           )}
 
           {/* Lesson Footer Navigation */}
@@ -717,39 +1103,41 @@ export default function DhqghnLessonReaderPage() {
               </div>
             )}
 
-            {/* Personal Highlights (Separate from Editorial) */}
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                  <Highlighter className="h-3.5 w-3.5 text-amber-500" />
-                  <span>Highlight cá nhân</span>
+            {/* Personal Highlights (Separate from Editorial, Toggleable) */}
+            {displayPrefs.show_personal_highlights && (
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                    <Highlighter className="h-3.5 w-3.5 text-amber-500" />
+                    <span>Highlight cá nhân</span>
+                  </div>
+                  <span className="text-[11px] text-slate-400">{highlights.length}</span>
                 </div>
-                <span className="text-[11px] text-slate-400">{highlights.length}</span>
-              </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Bôi đen đoạn văn bản trong bài để lưu highlight riêng cho tài khoản của bạn.
-              </p>
-              {highlights.length > 0 && (
-                <div className="space-y-2 max-h-60 overflow-y-auto">
-                  {highlights.map((h) => (
-                    <div
-                      key={h.id}
-                      className="flex items-start justify-between gap-2 rounded-lg border border-slate-100 dark:border-slate-800 bg-amber-50/70 dark:bg-amber-950/20 p-2 text-xs text-slate-700 dark:text-slate-200"
-                    >
-                      <span className="line-clamp-3">“{h.selected_text}”</span>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteHighlight(h.id)}
-                        aria-label="Xóa highlight"
-                        className="text-slate-400 hover:text-rose-600 shrink-0"
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Bôi đen đoạn văn bản trong bài để lưu highlight riêng cho tài khoản của bạn.
+                </p>
+                {highlights.length > 0 && (
+                  <div className="space-y-2 max-h-60 overflow-y-auto">
+                    {highlights.map((h) => (
+                      <div
+                        key={h.id}
+                        className="flex items-start justify-between gap-2 rounded-lg border border-slate-100 dark:border-slate-800 bg-amber-50/70 dark:bg-amber-950/20 p-2 text-xs text-slate-700 dark:text-slate-200"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+                        <span className="line-clamp-3">“{h.selected_text}”</span>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteHighlight(h.id)}
+                          aria-label="Xóa highlight"
+                          className="text-slate-400 hover:text-rose-600 shrink-0"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Personal Notes */}
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2.5">
@@ -778,6 +1166,17 @@ export default function DhqghnLessonReaderPage() {
           </aside>
         )}
       </div>
+
+      {showBackTop && (
+        <button
+          type="button"
+          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+          aria-label="Quay lại đầu trang"
+          className="fixed bottom-6 right-6 z-40 inline-flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 shadow-lg hover:bg-blue-50"
+        >
+          <ArrowUp className="h-4 w-4" />
+        </button>
+      )}
 
       <LegalArticleDrawer citeKey={activeCiteKey} onClose={() => setActiveCiteKey(null)} />
     </div>

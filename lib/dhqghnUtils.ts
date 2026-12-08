@@ -24,5 +24,8 @@ export {
   computeNextSrsSchedule,
   computeKnowledgeMasteryStatus,
   computeCoverageAlerts,
+  stripVietnameseDiacritics,
+  scoreVietnameseSearchMatch,
+  selectCoveragePracticeQuestions,
   stripQuestionAnswersForStudent,
 } from './dhqghnUtils.mjs'

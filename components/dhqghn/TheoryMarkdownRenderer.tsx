@@ -44,14 +44,29 @@ const FONT_SIZE_CLASSES = {
   xl: 'text-lg leading-9',
 }
 
+function extractReactText(node: React.ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(extractReactText).join('')
+  if (React.isValidElement(node) && node.props && typeof node.props === 'object') {
+    return extractReactText((node.props as any).children)
+  }
+  return ''
+}
+
 export default function TheoryMarkdownRenderer({
   content,
   fontScale = 'base',
   onOpenLegalCite,
+  showSources = false,
+  showExamples = true,
+  showTrapNotes = true,
 }: {
   content: string
   fontScale?: 'sm' | 'base' | 'lg' | 'xl'
   onOpenLegalCite?: (citeKey: string) => void
+  showSources?: boolean
+  showExamples?: boolean
+  showTrapNotes?: boolean
 }) {
   const safeContent = useMemo(() => String(content || ''), [content])
 
@@ -95,11 +110,56 @@ export default function TheoryMarkdownRenderer({
           p: ({ children }) => <p className="my-3">{children}</p>,
           ul: ({ children }) => <ul className="my-3 list-disc pl-6 space-y-1.5">{children}</ul>,
           ol: ({ children }) => <ol className="my-3 list-decimal pl-6 space-y-1.5">{children}</ol>,
-          blockquote: ({ children }) => (
-            <blockquote className="my-4 border-l-4 border-blue-500 bg-blue-50/70 dark:bg-blue-950/30 px-4 py-3 rounded-r-lg text-slate-700 dark:text-slate-200">
-              {children}
-            </blockquote>
-          ),
+          blockquote: ({ children }) => {
+            const raw = extractReactText(children).trim()
+            const isSource = /^(Nguồn tham khảo|Căn cứ \(|Phạm vi & Nguồn đối chiếu)/i.test(raw)
+            const isExample = /^Ví dụ minh họa/i.test(raw)
+            const isTrap = /^Lưu ý dễ nhầm/i.test(raw)
+
+            if (isSource) {
+              if (!showSources) {
+                return (
+                  <details className="my-1.5 inline-block mr-2">
+                    <summary className="cursor-pointer list-none inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 px-2 py-0.5 text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-blue-600">
+                      <span>Nguồn đối chiếu</span>
+                    </summary>
+                    <div className="mt-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 px-3 py-2 text-xs text-slate-600 dark:text-slate-300">
+                      {children}
+                    </div>
+                  </details>
+                )
+              }
+              return (
+                <blockquote className="my-3 border-l-4 border-slate-400 bg-slate-50 dark:bg-slate-800/60 px-3.5 py-2.5 rounded-r-lg text-xs text-slate-600 dark:text-slate-300">
+                  {children}
+                </blockquote>
+              )
+            }
+
+            if (isExample) {
+              if (!showExamples) return null
+              return (
+                <blockquote className="my-3.5 border-l-4 border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/30 px-4 py-3 rounded-r-lg text-sm text-slate-700 dark:text-slate-200">
+                  {children}
+                </blockquote>
+              )
+            }
+
+            if (isTrap) {
+              if (!showTrapNotes) return null
+              return (
+                <blockquote className="my-3.5 border-l-4 border-rose-500 bg-rose-50/70 dark:bg-rose-950/30 px-4 py-3 rounded-r-lg text-sm text-rose-950 dark:text-rose-100">
+                  {children}
+                </blockquote>
+              )
+            }
+
+            return (
+              <blockquote className="my-4 border-l-4 border-blue-500 bg-blue-50/70 dark:bg-blue-950/30 px-4 py-3 rounded-r-lg text-slate-700 dark:text-slate-200">
+                {children}
+              </blockquote>
+            )
+          },
           table: ({ children }) => (
             <div className="my-4 w-full overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700">
               <table className="w-full border-collapse text-left text-sm">{children}</table>

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin'
 import { getDhqghnActor } from '@/lib/dhqghnAuth'
-import { sanitizeTheoryHtml } from '@/lib/dhqghnUtils'
+import { sanitizeTheoryHtml, stripQuestionAnswersForStudent } from '@/lib/dhqghnUtils'
 
 export const dynamic = 'force-dynamic'
 
@@ -131,7 +131,7 @@ export async function GET(
       ])
 
     const kuIds = (tkmRows || []).map((r: any) => r.knowledge_unit_id)
-    const { data: kuRows } = kuIds.length
+    const { data: kuRowsRaw } = kuIds.length
       ? await db
           .from('vnu_knowledge_units')
           .select('id, slug, title, is_trap_prone, verification_status')
@@ -159,6 +159,73 @@ export async function GET(
     const masteryMap: Record<string, any> = {}
     for (const m of masteryRows) masteryMap[m.knowledge_unit_id] = m
 
+    const kuRows = kuRowsRaw || []
+    const kuIdsFinal = kuRows.map((k: any) => k.id)
+    const { data: kuQMap } = kuIdsFinal.length
+      ? await db
+          .from('vnu_question_knowledge_mappings')
+          .select('question_id, knowledge_unit_id, cognitive_level')
+          .in('knowledge_unit_id', kuIdsFinal)
+      : { data: [] }
+
+    const mappedQIds = Array.from(new Set((kuQMap || []).map((m: any) => m.question_id)))
+    const { data: inlineQs } = mappedQIds.length
+      ? await db
+          .from('vnu_questions')
+          .select('id, question_type, stem_md, difficulty, cognitive_level, status, deleted_at')
+          .in('id', mappedQIds)
+          .eq('status', 'published')
+          .is('deleted_at', null)
+      : { data: [] }
+
+    const inlineQIds = (inlineQs || []).map((q: any) => q.id)
+    const { data: inlineOpts } = inlineQIds.length
+      ? await db
+          .from('vnu_question_options')
+          .select('id, question_id, option_key, content_md, sort_order')
+          .in('question_id', inlineQIds)
+          .order('sort_order', { ascending: true })
+      : { data: [] }
+
+    const optsByQId: Record<string, any[]> = {}
+    for (const o of inlineOpts || []) {
+      ;(optsByQId[o.question_id] = optsByQId[o.question_id] || []).push(o)
+    }
+    const qById: Record<string, any> = {}
+    for (const q of inlineQs || []) qById[q.id] = q
+
+    // Group up to 3 diverse (remember, understand, apply) inline check questions per KU
+    const inlineQuestionsByKu: Record<string, any[]> = {}
+    for (const ku of kuRows) {
+      const candidates = (kuQMap || [])
+        .filter((m: any) => m.knowledge_unit_id === ku.id && qById[m.question_id])
+        .map((m: any) => ({ ...qById[m.question_id], cognitive_level: m.cognitive_level }))
+      const picked: any[] = []
+      const seen = new Set<string>()
+      for (const lvl of ['remember', 'understand', 'apply']) {
+        const found = candidates.find((c: any) => c.cognitive_level === lvl && !seen.has(c.id))
+        if (found) {
+          seen.add(found.id)
+          picked.push(stripQuestionAnswersForStudent(found, optsByQId[found.id] || []))
+        }
+      }
+      for (const c of candidates) {
+        if (picked.length >= 3) break
+        if (!seen.has(c.id)) {
+          seen.add(c.id)
+          picked.push(stripQuestionAnswersForStudent(c, optsByQId[c.id] || []))
+        }
+      }
+      inlineQuestionsByKu[ku.id] = picked
+    }
+
+    const { count: comingSoonUnitsCount } = await db
+      .from('vnu_units')
+      .select('id', { count: 'exact', head: true })
+      .eq('subject_id', subject.id)
+      .eq('status', 'draft')
+      .is('deleted_at', null)
+
     return NextResponse.json({
       success: true,
       subject,
@@ -173,10 +240,14 @@ export async function GET(
       progress,
       highlights,
       editorialHighlights: edHighlights || [],
-      knowledgeUnits: (kuRows || []).map((ku: any) => ({
+      knowledgeUnits: kuRows.map((ku: any) => ({
         ...ku,
         mastery: masteryMap[ku.id] || null,
       })),
+      inlineQuestionsByKu,
+      studentCoverageSummary: {
+        comingSoonUnitsCount: comingSoonUnitsCount || 0,
+      },
       learningObjectives: objRows || [],
       legalArticles: legalArticles || [],
       note,

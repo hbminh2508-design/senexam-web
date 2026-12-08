@@ -33,6 +33,7 @@ export async function GET(request: Request) {
       { data: legalRefs },
       { data: sourceMappings },
       { data: objectives },
+      { data: questionRows },
     ] = await Promise.all([
       db.from('vnu_units').select('id, title, sort_order').eq('subject_id', activeSubjectId).is('deleted_at', null).order('sort_order', { ascending: true }),
       db.from('vnu_knowledge_units').select('*').eq('subject_id', activeSubjectId).is('deleted_at', null).order('sort_order', { ascending: true }),
@@ -41,10 +42,17 @@ export async function GET(request: Request) {
       db.from('vnu_legal_references').select('legal_article_id, knowledge_unit_id'),
       db.from('vnu_knowledge_source_mappings').select('knowledge_unit_id, source_id, page_or_section'),
       db.from('vnu_learning_objectives').select('*').eq('subject_id', activeSubjectId).order('sort_order', { ascending: true }),
+      db
+        .from('vnu_questions')
+        .select('id, stem_md, cognitive_level, difficulty, status')
+        .eq('subject_id', activeSubjectId)
+        .is('deleted_at', null),
     ])
 
     const unitMap: Record<string, any> = {}
     for (const u of units || []) unitMap[u.id] = u
+    const questionById: Record<string, any> = {}
+    for (const qr of questionRows || []) questionById[qr.id] = qr
 
     const kuList = knowledgeUnits || []
     const alerts = computeCoverageAlerts(
@@ -57,6 +65,20 @@ export async function GET(request: Request) {
 
     const rows = kuList.map((ku: any) => {
       const qs = (questionMappings || []).filter((q: any) => q.knowledge_unit_id === ku.id)
+      const linkedQuestions = qs
+        .map((q: any) => {
+          const qr = questionById[q.question_id]
+          return qr
+            ? {
+                id: qr.id,
+                stem_md: qr.stem_md,
+                cognitive_level: q.cognitive_level || qr.cognitive_level,
+                difficulty: qr.difficulty,
+                status: qr.status,
+              }
+            : null
+        })
+        .filter(Boolean)
       const hasTheory = (theoryMappings || []).some((t: any) => t.knowledge_unit_id === ku.id)
       const legalCount = (legalRefs || []).filter((l: any) => l.knowledge_unit_id === ku.id).length
       const srcRows = (sourceMappings || []).filter((s: any) => s.knowledge_unit_id === ku.id)
@@ -70,6 +92,7 @@ export async function GET(request: Request) {
         legalCount,
         sourceCount: srcRows.length,
         sourceNote: srcRows[0]?.page_or_section || '',
+        linkedQuestions,
       }
     })
 

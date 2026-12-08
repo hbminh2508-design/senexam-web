@@ -111,7 +111,38 @@ export async function GET(
     const masteredCount = unitKnowledgeBreakdown.filter((u: any) => u.status === 'mastered').length
     const readingPercent =
       (articles || []).length > 0 ? Math.round((completedArticleSet.size / articles.length) * 100) : 0
-    const masteryPercent = kuList.length > 0 ? Math.round((masteredCount / kuList.length) * 100) : 0
+    const testedPercent = kuList.length > 0 ? Math.round((testedCount / kuList.length) * 100) : 0
+    const masteryPercent = testedCount > 0 ? Math.round((masteredCount / kuList.length) * 100) : null
+
+    const lessonBreakdown = (units || []).map((u: any) => {
+      const unitArt = (articles || []).find((a: any) => a.unit_id === u.id)
+      const unitKus = unitKnowledgeBreakdown.filter((k: any) => k.unitId === u.id)
+      const unitTested = unitKus.filter((k: any) => k.attemptsCount > 0).length
+      const unitMastered = unitKus.filter((k: any) => k.status === 'mastered').length
+      return {
+        id: u.id,
+        slug: u.slug,
+        title: u.title,
+        status: u.status,
+        articleHref: unitArt ? `/dhqghn-dashboard/theory/${subject.slug}/${unitArt.slug}` : null,
+        hasRead: Boolean(unitArt && completedArticleSet.has(unitArt.id)),
+        totalKus: unitKus.length,
+        testedKus: unitTested,
+        masteredKus: unitMastered,
+      }
+    })
+
+    let recentAttempts: any[] = []
+    if (actor) {
+      const { data: recRows } = await db
+        .from('vnu_user_attempts')
+        .select('id, question_id, is_correct, created_at')
+        .eq('user_id', actor.id)
+        .eq('subject_id', subject.id)
+        .order('created_at', { ascending: false })
+        .limit(8)
+      recentAttempts = recRows || []
+    }
 
     // Legal articles tied to this subject
     const legalArticleIds = Array.from(new Set(filteredLegalRefs.map((r: any) => r.legal_article_id).filter(Boolean)))
@@ -131,16 +162,20 @@ export async function GET(
         completedLessons: completedArticleSet.size,
         totalLessons: (articles || []).length,
         testedCount,
+        testedPercent,
         totalKnowledgeUnits: kuList.length,
         masteredCount,
         masteryPercent,
         coveragePercent: coverageRatio,
+        documentCoveragePercent: coverageRatio,
         dueQueueCount,
         coverageGapCount: alerts.length,
       },
       units: units || [],
+      lessonBreakdown,
+      recentAttempts,
       weakUnits: unitKnowledgeBreakdown.filter((u: any) => u.status === 'needs_review'),
-      untestedUnits: unitKnowledgeBreakdown.filter((u: any) => u.status === 'untested' || u.status === 'not_started').slice(0, 12),
+      untestedUnits: unitKnowledgeBreakdown.filter((u: any) => u.status === 'untested' || u.status === 'not_started'),
       trapUnits: unitKnowledgeBreakdown.filter((u: any) => u.isTrapProne),
       legalToReview: legalToReview || [],
     })

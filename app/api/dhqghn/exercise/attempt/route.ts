@@ -23,7 +23,7 @@ export async function POST(request: Request) {
 
     const { data: question } = await db
       .from('vnu_questions')
-      .select('id, subject_id, theory_article_id, question_type, correct_answer_json, explanation_md, distractor_notes_md, status, deleted_at')
+      .select('id, subject_id, theory_article_id, question_type, correct_answer_json, explanation_md, distractor_notes_md, key_takeaway, source_citation, status, deleted_at')
       .eq('id', questionId)
       .is('deleted_at', null)
       .eq('status', 'published')
@@ -172,6 +172,51 @@ export async function POST(request: Request) {
           { onConflict: 'user_id,knowledge_unit_id' }
         )
       }
+
+      // Sync Mistake Notebook (`vnu_user_mistakes`)
+      if (!graded.isCorrect && !(graded as any).isSelfReview) {
+        const { data: prevMistake } = await db
+          .from('vnu_user_mistakes')
+          .select('id, wrong_count, error_reason')
+          .eq('user_id', actor.id)
+          .eq('question_id', question.id)
+          .maybeSingle()
+
+        await db.from('vnu_user_mistakes').upsert(
+          {
+            user_id: actor.id,
+            subject_id: question.subject_id,
+            question_id: question.id,
+            knowledge_unit_id: qkm?.knowledge_unit_id || null,
+            last_selected_answer_json: selectedAnswer ?? null,
+            wrong_count: (prevMistake?.wrong_count || 0) + 1,
+            error_reason: prevMistake?.error_reason || 'unknown',
+            last_wrong_at: new Date().toISOString(),
+            last_reviewed_at: new Date().toISOString(),
+            resolved: false,
+          },
+          { onConflict: 'user_id,question_id' }
+        )
+      } else if (graded.isCorrect) {
+        await db
+          .from('vnu_user_mistakes')
+          .update({ resolved: true, last_reviewed_at: new Date().toISOString() })
+          .eq('user_id', actor.id)
+          .eq('question_id', question.id)
+      }
+    }
+
+    let equivalentQuestionId: string | null = null
+    if (qkm?.knowledge_unit_id) {
+      const { data: peerRows } = await db
+        .from('vnu_question_knowledge_mappings')
+        .select('question_id')
+        .eq('knowledge_unit_id', qkm.knowledge_unit_id)
+        .neq('question_id', question.id)
+        .limit(8)
+      if (peerRows && peerRows.length > 0) {
+        equivalentQuestionId = peerRows[Math.floor(Math.random() * peerRows.length)].question_id
+      }
     }
 
     return NextResponse.json({
@@ -183,6 +228,9 @@ export async function POST(request: Request) {
       correctOptionIds: (graded as any).correctOptionIds || null,
       explanationMd: question.explanation_md || '',
       distractorNotesMd: question.distractor_notes_md || '',
+      keyTakeaway: question.key_takeaway || '',
+      sourceCitation: question.source_citation || '',
+      equivalentQuestionId,
       theoryArticle,
       knowledgeUnit,
       legalArticles: legalArticles || [],
