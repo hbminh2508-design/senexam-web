@@ -20,7 +20,6 @@ import {
 import { supabase } from '@/lib/supabaseClient'
 import { ensureStudentProfile } from '@/lib/ensureProfile'
 import SebLogo from '@/components/SebLogo'
-import SebProctorCamera from '@/app/components/SebProctorCamera'
 import ModernLoading from '@/app/components/ModernLoading'
 import NewExamRoom, { type NewExamRoomSubmitPayload } from '@/app/components/NewExamRoom'
 
@@ -50,11 +49,9 @@ export default function SebExamRoomPage() {
   const [browserName, setBrowserName] = useState('Trình duyệt web')
   const [adminBypassSeb, setAdminBypassSeb] = useState(false)
   const [currentUser, setCurrentUser] = useState<any>(null)
-  const [userProfile, setUserProfile] = useState<any>(null)
   const [userRole, setUserRole] = useState('student')
   const [examPreviewMeta, setExamPreviewMeta] = useState<any>(null)
   const [examStarted, setExamStarted] = useState(false)
-  const [noCameraDetected, setNoCameraDetected] = useState(false)
   const [autoLoginCode, setAutoLoginCode] = useState<string>('')
 
   const tabSwitchesRef = useRef(0)
@@ -129,7 +126,6 @@ export default function SebExamRoomPage() {
           .maybeSingle()
 
         if (!active) return
-        setUserProfile(profile)
         const role =
           profile?.role ||
           (user.email?.toLowerCase() === 'hoangbinhminh2508@gmail.com' ? 'admin' : 'student')
@@ -387,7 +383,7 @@ export default function SebExamRoomPage() {
       <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-sky-200 bg-sky-50/80 px-4 py-3 text-xs text-sky-900">
         <ShieldCheck className="h-4 w-4 text-sky-600 shrink-0" />
         <span>
-          <strong>Chế độ thi bảo mật SEB:</strong> Hệ thống tự động giám sát chuyển tab, thoát cửa sổ và kích hoạt camera giám thị (nếu được yêu cầu) hoàn toàn âm thầm để giữ sự tập trung khi làm bài.
+          <strong>Chế độ thi bảo mật SEB + AAC:</strong> Hệ thống kích hoạt chế độ Assessment Mode (Automatic Assessment Configuration) trên macOS/iOS/iPadOS để khóa ứng dụng, chặn chụp màn hình và tự động ghi nhận chuyển tab/thoát cửa sổ.
         </span>
       </div>
 
@@ -435,39 +431,8 @@ export default function SebExamRoomPage() {
       lobbyCheckboxLabel="Tôi cam kết tự làm bài trung thực, tuân thủ đầy đủ quy chế thi Safe Exam Browser và đồng ý để hệ thống ghi nhận dữ liệu giám sát trong suốt quá trình làm bài."
       brandingBadge={
         <div className="hidden sm:flex items-center gap-1.5 rounded-xl bg-sky-50 border border-sky-200 px-2.5 py-1.5 text-[10px] font-black text-sky-700 uppercase tracking-wider shrink-0">
-          <Lock className="h-3 w-3" /> SEB
+          <Lock className="h-3 w-3" /> SEB · AAC
         </div>
-      }
-      headerExtra={
-        noCameraDetected ? (
-          <span
-            title="Thiết bị không phát hiện camera — đã báo cáo âm thầm tới giám thị"
-            className="hidden sm:inline-flex items-center gap-1 rounded-xl bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-[10px] font-bold text-amber-700"
-          >
-            <AlertTriangle className="h-3.5 w-3.5" /> Không có Camera
-          </span>
-        ) : undefined
-      }
-      proctoringSlot={
-        examStarted && currentUser ? (
-          <SebProctorCamera
-            examId={examId}
-            currentUser={currentUser}
-            examTitle={examPreviewMeta?.title}
-            userInfo={{
-              fullName: userProfile?.full_name || currentUser.user_metadata?.full_name || '',
-              email: currentUser.email || '',
-              phone: userProfile?.phone || userProfile?.phone_number || '',
-              className: userProfile?.class_name || userProfile?.grade || '',
-              school: userProfile?.school || '',
-              province: userProfile?.province || '',
-              subject: Array.isArray(examPreviewMeta?.subjects)
-                ? examPreviewMeta.subjects.join(', ')
-                : examPreviewMeta?.subject || '',
-            }}
-            onNoCamera={() => setNoCameraDetected(true)}
-          />
-        ) : null
       }
     />
   )

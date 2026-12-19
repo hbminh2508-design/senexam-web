@@ -1203,7 +1203,7 @@ export default function SebAdminPage() {
               mode="seb_admin"
               initialTab="create_katex"
               defaultRequireSeb={true}
-              defaultRequireProctoring={true}
+              defaultRequireProctoring={false}
               hideHeader={true}
               previewUrlBuilder={(examId) => `/seb-exam/${examId}`}
               onExamCreated={() => { void fetchAllData() }}

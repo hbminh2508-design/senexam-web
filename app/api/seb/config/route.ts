@@ -63,6 +63,10 @@ export async function GET(request: Request) {
     <false/>
     <key>allowSpellCheck</key>
     <false/>
+    <key>enableAAC</key>
+    <true/>
+    <key>mobileEnableASAM</key>
+    <true/>
     <key>insideSebUA</key>
     <true/>
 </dict>
@@ -83,6 +87,7 @@ export async function GET(request: Request) {
   return NextResponse.json({
     success: true,
     examId,
+    aacEnabled: true,
     targetUrl,
     sebsUrl: sebsProtocolUrl,
     downloadUrl: `/api/seb/config?examId=${examId}${autoParam ? `&code=${encodeURIComponent(accessCode)}` : ''}&download=1`,
