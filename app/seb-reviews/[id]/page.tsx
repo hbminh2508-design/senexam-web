@@ -6,6 +6,12 @@ import Link from 'next/link'
 import { Baloo_2, Nunito } from 'next/font/google'
 import { supabase } from '@/lib/supabaseClient'
 import SebLogo from '@/components/SebLogo'
+import ReactMarkdown from 'react-markdown'
+import remarkMath from 'remark-math'
+import remarkGfm from 'remark-gfm'
+import rehypeKatex from 'rehype-katex'
+import 'katex/dist/katex.min.css'
+import { preprocessLatexContent } from '@/lib/latexExamParser'
 import {
   ArrowLeft,
   CheckCircle2,
@@ -225,33 +231,44 @@ export default function SebReviewPage() {
 
   // Danh sách các phần thi
   const activeSections: any[] = useMemo(() => {
-    if (!submission?.exams?.exam_structure || !Array.isArray(submission.exams.exam_structure)) return []
-    return submission.exams.exam_structure
+    const raw = submission?.exams?.exam_structure
+    if (!raw) return []
+    const parsed = typeof raw === 'string' ? (() => { try { return JSON.parse(raw) } catch { return [] } })() : raw
+    if (Array.isArray(parsed)) return parsed
+    if (parsed && Array.isArray(parsed.sections)) return parsed.sections
+    return []
   }, [submission])
+
+  const isKatexReview = useMemo(() => {
+    return activeSections.some((sec: any) => Array.isArray(sec?.questions) && sec.questions.length > 0)
+  }, [activeSections])
 
   // Tính toán toàn bộ câu hỏi flat
   const { allQuestions, totalCount } = useMemo(() => {
     const list: any[] = []
     let count = 0
 
-    activeSections.forEach((sec: any) => {
-      const qCount = parseInt(sec.questionCount) || 0
+    activeSections.forEach((sec: any, sIdx: number) => {
+      const qCount = parseInt(sec.questionCount) || (Array.isArray(sec.questions) ? sec.questions.length : 0)
       for (let i = 0; i < qCount; i++) {
-        const key = `${sec.id}-${i}`
+        const key = `${sec.id || sIdx}-${i}`
+        const qData = Array.isArray(sec.questions) ? sec.questions[i] : null
         const rawType =
-          sec.questionTypeMode === 'custom' && sec.questionTypes?.[i]
+          qData?.type ||
+          (sec.questionTypeMode === 'custom' && sec.questionTypes?.[i]
             ? sec.questionTypes[i]
-            : sec.type
+            : sec.type)
         const qType = normalizeQuestionType(rawType, sec, i)
 
         list.push({
-          sectionId: sec.id,
+          sectionId: sec.id || sIdx,
           sectionName: sec.name,
           qIdx: i,
           globalNum: count + i + 1,
           key,
           type: qType,
           section: sec,
+          qData,
         })
       }
       count += qCount
@@ -262,10 +279,18 @@ export default function SebReviewPage() {
 
   // Kiểm tra câu hỏi đúng / sai
   const checkQuestionStatus = (q: any) => {
-    const { key, type, qIdx, section } = q
+    const { key, type, qIdx, section, qData } = q
     const studentAns = submission?.answers?.[key]
+    const effectiveCorrect = submission?.answers?._effectiveCorrectAnswers?.[key]
     const correctMap = section?.correctAnswers || {}
-    const correctAns = correctMap[qIdx] !== undefined ? correctMap[qIdx] : correctMap[String(qIdx)]
+    const correctAns =
+      effectiveCorrect !== undefined
+        ? effectiveCorrect
+        : qData?.correctAnswer !== undefined
+        ? qData.correctAnswer
+        : correctMap[qIdx] !== undefined
+        ? correctMap[qIdx]
+        : correctMap[String(qIdx)]
     const score = Number(submission?.detailed_scores?.[key]) || 0
 
     if (type === 'single_choice') {
@@ -451,14 +476,15 @@ export default function SebReviewPage() {
         </div>
       </header>
 
-      {/* 🌟 BODY 2 CỘT (SPLIT SCREEN) */}
+      {/* 🌟 BODY: FULL-WIDTH KATEX REVIEW (HOẶC SPLIT SCREEN CHO ĐỀ PDF CŨ) */}
       <div className="flex-1 flex flex-col lg:flex-row overflow-hidden">
-        {/* CỘT TRÁI: TÀI LIỆU PDF ĐỀ THI */}
+        {/* CHỈ HIỂN THỊ THAM CHIẾU PDF CHO ĐỀ THI CŨ CHƯA CHUYỂN ĐỔI SANG KATEX */}
+        {!isKatexReview && (
         <div className="h-[40vh] lg:h-full lg:flex-1 bg-slate-100 border-b lg:border-b-0 lg:border-r border-sky-100 relative flex flex-col">
           <div className="h-10 px-4 bg-white border-b border-slate-200/80 flex items-center justify-between text-xs font-bold text-slate-600 shrink-0">
             <span className="flex items-center gap-1.5">
               <FileText className="h-3.5 w-3.5 text-sky-600" />
-              <span>Đề Thi Gốc (PDF)</span>
+              <span>Đề Thi Gốc (PDF cũ)</span>
             </span>
             {pdfUrl && (
               <a
@@ -493,9 +519,10 @@ export default function SebReviewPage() {
             )}
           </div>
         </div>
+        )}
 
         {/* CỘT PHẢI: BẢNG CHẤM ĐIỂM & ĐỐI CHIẾU LỜI GIẢI CHI TIẾT */}
-        <div className="h-[60vh] lg:h-full w-full lg:w-[540px] xl:w-[620px] bg-white flex flex-col shrink-0">
+        <div className={`${isKatexReview ? 'flex-1 max-w-5xl mx-auto w-full border-x border-sky-100' : 'h-[60vh] lg:h-full w-full lg:w-[540px] xl:w-[620px]'} bg-white flex flex-col shrink-0`}>
           {/* Header Bảng Điều Khiển Lọc & Thống Kê Nhanh */}
           <div className="p-4 border-b border-slate-100 bg-white space-y-3 shrink-0 shadow-2xs">
             {/* KPI Cards */}
@@ -625,6 +652,18 @@ export default function SebReviewPage() {
                       </div>
                     </div>
 
+                    {/* NỘI DUNG CÂU HỎI KATEX (CHO ĐỀ THI KATEX) */}
+                    {q.qData?.text && (
+                      <div className="rounded-xl bg-slate-50/80 border border-slate-100 p-3 text-sm text-slate-800 leading-relaxed prose prose-sm max-w-none overflow-x-auto">
+                        <ReactMarkdown
+                          remarkPlugins={[remarkMath, remarkGfm]}
+                          rehypePlugins={[[rehypeKatex, { throwOnError: false, strict: false }]]}
+                        >
+                          {preprocessLatexContent(String(q.qData.text))}
+                        </ReactMarkdown>
+                      </div>
+                    )}
+
                     {/* VÙNG ĐỐI CHIẾU ĐÁP ÁN */}
                     {q.type === 'true_false' ? (
                       <div className="space-y-1.5 pt-1">
@@ -685,6 +724,23 @@ export default function SebReviewPage() {
                           <span className="font-black text-sm text-emerald-700">
                             {String(correctAns)}
                           </span>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* LỜI GIẢI CHI TIẾT KATEX */}
+                    {q.qData?.explanation && (
+                      <div className="rounded-xl border border-indigo-100 bg-indigo-50/40 p-3 text-xs text-slate-700 space-y-1">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-indigo-700 flex items-center gap-1">
+                          <BookOpen className="h-3.5 w-3.5" /> Lời giải chi tiết
+                        </span>
+                        <div className="prose prose-xs max-w-none leading-relaxed overflow-x-auto">
+                          <ReactMarkdown
+                            remarkPlugins={[remarkMath, remarkGfm]}
+                            rehypePlugins={[[rehypeKatex, { throwOnError: false, strict: false }]]}
+                          >
+                            {preprocessLatexContent(String(q.qData.explanation))}
+                          </ReactMarkdown>
                         </div>
                       </div>
                     )}
