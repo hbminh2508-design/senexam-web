@@ -5,6 +5,14 @@ import { computeWeightedGrade, type PortalGradeItemInput } from '@/lib/portalUti
 
 export const dynamic = 'force-dynamic'
 
+async function safeQuery<T = any>(builder: PromiseLike<T>): Promise<any> {
+  try {
+    return await builder
+  } catch (err: any) {
+    return { data: [], error: err }
+  }
+}
+
 export async function GET(
   request: Request,
   context: { params: Promise<{ id: string }> }
@@ -23,8 +31,8 @@ export async function GET(
 
   if (!courseId.startsWith('vnu-') && !courseId.startsWith('fepn-')) {
     const [catRes, qlRes] = await Promise.all([
-      db.from('portal_grade_categories').select('id, name, weight, sort_order').eq('course_id', courseId).is('deleted_at', null).order('sort_order', { ascending: true }).catch(() => ({ data: [] })),
-      db.from('portal_quiz_links').select('id, title, quiz_type, exam_id, external_url, category_id, max_score, due_at, exams(id, title)').eq('course_id', courseId).is('deleted_at', null).order('sort_order', { ascending: true }).catch(() => ({ data: [] })),
+      safeQuery(db.from('portal_grade_categories').select('id, name, weight, sort_order').eq('course_id', courseId).order('sort_order', { ascending: true })),
+      safeQuery(db.from('portal_quiz_links').select('id, title, quiz_type, exam_id, external_url, grade_category_id, max_score, due_at, exams(id, title)').eq('course_id', courseId).order('sort_order', { ascending: true })),
     ])
     categories = Array.isArray(catRes?.data) ? catRes.data : []
     quizLinks = Array.isArray(qlRes?.data) ? qlRes.data : []

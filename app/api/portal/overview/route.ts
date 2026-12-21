@@ -55,21 +55,17 @@ export async function GET(request: Request) {
     allowSelfEnroll: true,
   }
 
-  try {
-    const { data: settingsRows } = await db
-      .from('portal_feature_settings')
-      .select('setting_key, setting_value')
-    if (Array.isArray(settingsRows)) {
-      for (const row of settingsRows) {
-        if (row.setting_key === 'fepn_utilities' && Array.isArray(row.setting_value)) {
-          utilities = row.setting_value
-        } else if (row.setting_key === 'portal_branding' && row.setting_value && typeof row.setting_value === 'object') {
-          portalBranding = { ...portalBranding, ...row.setting_value }
-        }
+  const settingsRes = await safeQuery(
+    db.from('portal_feature_settings').select('key, value_json')
+  )
+  if (Array.isArray(settingsRes?.data)) {
+    for (const row of settingsRes.data) {
+      if (row.key === 'fepn_utilities' && Array.isArray(row.value_json)) {
+        utilities = row.value_json
+      } else if (row.key === 'portal_branding' && row.value_json && typeof row.value_json === 'object') {
+        portalBranding = { ...portalBranding, ...row.value_json }
       }
     }
-  } catch {
-    // Use defaults before migration 028
   }
 
   const visibleUtilities = utilities
@@ -77,26 +73,22 @@ export async function GET(request: Request) {
     .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0))
 
   // 2. Load semesters
-  let semesters: any[] = []
-  try {
-    const { data } = await db
+  const semRes = await safeQuery(
+    db
       .from('portal_semesters')
-      .select('id, code, name, academic_year, is_current, sort_order')
-      .is('deleted_at', null)
-      .order('sort_order', { ascending: true })
-    if (Array.isArray(data)) semesters = data
-  } catch {
-    semesters = []
-  }
+      .select('id, code, name, academic_year, is_active, term_number')
+      .order('term_number', { ascending: true })
+  )
+  const semesters: any[] = Array.isArray(semRes?.data) ? semRes.data : []
 
-  // 3. Load courses from portal_courses (with fallback to real vnu_subjects + fepn_subjects)
-  let courses: any[] = []
+  // 3. Load courses from portal_courses AND seamlessly merge any un-migrated vnu_subjects + fepn_subjects natively
+  let portalCourses: any[] = []
   let dataSource: 'portal' | 'legacy_fallback' = 'portal'
 
-  try {
+  {
     let query = db
       .from('portal_courses')
-      .select('id, code, title, short_name, description, faculty, school, semester_id, academic_year, color, thumbnail_url, status, credits, source_table, source_id, allow_self_enroll, updated_at')
+      .select('id, code, slug, title, short_title, description, faculty, department, semester_id, academic_year, color_hex, cover_url, status, credits, source_table, source_id, allow_self_enroll, updated_at')
       .is('deleted_at', null)
       .order('sort_order', { ascending: true })
       .order('title', { ascending: true })
@@ -107,61 +99,71 @@ export async function GET(request: Request) {
     if (semesterFilter) query = query.eq('semester_id', semesterFilter)
     if (yearFilter) query = query.eq('academic_year', yearFilter)
 
-    const { data: portalCourses, error } = await query
+    const { data: rows, error } = await safeQuery(query)
     if (error && isMissingTableError(error)) {
       dataSource = 'legacy_fallback'
-    } else if (Array.isArray(portalCourses) && portalCourses.length > 0) {
-      courses = portalCourses
-    } else {
-      dataSource = 'legacy_fallback'
+    } else if (Array.isArray(rows)) {
+      portalCourses = rows.map((c: any) => ({
+        ...c,
+        short_name: c.short_title || c.code || '',
+        school: c.department || 'ĐHQGHN',
+        color: c.color_hex || '#166534',
+        thumbnail_url: c.cover_url || null,
+      }))
     }
-  } catch {
-    dataSource = 'legacy_fallback'
   }
 
-  if (dataSource === 'legacy_fallback') {
-    const [vnuRes, fepnRes] = await Promise.all([
-      safeQuery(
-        db
-          .from('vnu_subjects')
-          .select('id, code, name, short_name, description, slug, status, updated_at')
-          .order('sort_order', { ascending: true })
-      ),
-      safeQuery(
-        db
-          .from('fepn_subjects')
-          .select('id, code, name, description, semester, credits, updated_at')
-          .order('name', { ascending: true })
-      ),
-    ])
+  const existingSourceKeys = new Set(
+    portalCourses
+      .filter((c) => c.source_table && c.source_id)
+      .map((c) => `${c.source_table}:${c.source_id}`)
+  )
 
-    const vnuRows = Array.isArray(vnuRes?.data) ? vnuRes.data : []
-    const fepnRows = Array.isArray(fepnRes?.data) ? fepnRes.data : []
+  const [vnuRes, fepnRes] = await Promise.all([
+    safeQuery(
+      db
+        .from('vnu_subjects')
+        .select('id, code, name, short_name, description, slug, status, updated_at')
+        .order('sort_order', { ascending: true })
+    ),
+    safeQuery(
+      db
+        .from('fepn_subjects')
+        .select('id, code, name, description, semester, credits, updated_at')
+        .order('name', { ascending: true })
+    ),
+  ])
 
-    courses = [
-      ...vnuRows
-        .filter((s: any) => actor.isAdmin || s.status === 'published' || !s.status)
-        .map((s: any, idx: number) => ({
-          id: `vnu-${s.id}`,
-          code: s.code || s.short_name || 'VNU',
-          title: s.name,
-          short_name: s.short_name || s.code || '',
-          description: s.description || '',
-          faculty: 'Đại học Quốc gia Hà Nội',
-          school: 'ĐHQGHN',
-          semester_id: null,
-          academic_year: '',
-          color: COURSE_COLOR_SWATCHES[idx % COURSE_COLOR_SWATCHES.length],
-          thumbnail_url: null,
-          status: s.status || 'published',
-          credits: null,
-          source_table: 'vnu_subjects',
-          source_id: String(s.id),
-          slug: s.slug || '',
-          allow_self_enroll: true,
-          updated_at: s.updated_at,
-        })),
-      ...fepnRows.map((s: any, idx: number) => ({
+  const vnuRows = Array.isArray(vnuRes?.data) ? vnuRes.data : []
+  const fepnRows = Array.isArray(fepnRes?.data) ? fepnRes.data : []
+
+  const unmigratedCourses = [
+    ...vnuRows
+      .filter((s: any) => !existingSourceKeys.has(`vnu_subjects:${s.id}`))
+      .filter((s: any) => actor.isAdmin || s.status === 'published' || !s.status)
+      .map((s: any, idx: number) => ({
+        id: `vnu-${s.id}`,
+        code: s.code || s.short_name || 'VNU',
+        title: s.name,
+        short_name: s.short_name || s.code || '',
+        description: s.description || '',
+        faculty: 'Đại học Quốc gia Hà Nội',
+        school: 'ĐHQGHN',
+        semester_id: null,
+        academic_year: '',
+        color: COURSE_COLOR_SWATCHES[idx % COURSE_COLOR_SWATCHES.length],
+        thumbnail_url: null,
+        status: s.status || 'published',
+        credits: null,
+        source_table: 'vnu_subjects',
+        source_id: String(s.id),
+        slug: s.slug || '',
+        allow_self_enroll: true,
+        updated_at: s.updated_at,
+      })),
+    ...fepnRows
+      .filter((s: any) => !existingSourceKeys.has(`fepn_subjects:${s.id}`))
+      .map((s: any, idx: number) => ({
         id: `fepn-${s.id}`,
         code: s.code || 'FEPN',
         title: s.name,
@@ -180,8 +182,9 @@ export async function GET(request: Request) {
         allow_self_enroll: true,
         updated_at: s.updated_at,
       })),
-    ]
-  }
+  ]
+
+  const courses = [...portalCourses, ...unmigratedCourses]
 
   // 4. Load user enrollments & progress
   const enrollmentMap = new Map<string, any>()
@@ -237,15 +240,19 @@ export async function GET(request: Request) {
   let unreadAnnouncementsByCourse: Record<string, number> = {}
 
   try {
-    const annRes = await db
-      .from('portal_announcements')
-      .select('id, course_id, title, body, is_pinned, published_at, created_at')
-      .is('deleted_at', null)
-      .eq('is_archived', false)
-      .order('is_pinned', { ascending: false })
-      .order('created_at', { ascending: false })
-      .limit(12)
-    announcements = Array.isArray(annRes?.data) ? annRes.data : []
+    const annRes = await safeQuery(
+      db
+        .from('portal_announcements')
+        .select('id, course_id, title, body, is_pinned, publish_at, created_at')
+        .is('deleted_at', null)
+        .eq('status', 'published')
+        .order('is_pinned', { ascending: false })
+        .order('created_at', { ascending: false })
+        .limit(12)
+    )
+    announcements = Array.isArray(annRes?.data)
+      ? annRes.data.map((a: any) => ({ ...a, published_at: a.publish_at || a.created_at }))
+      : []
     for (const a of announcements) {
       if (a.course_id) {
         unreadAnnouncementsByCourse[a.course_id] = (unreadAnnouncementsByCourse[a.course_id] || 0) + 1
@@ -256,14 +263,17 @@ export async function GET(request: Request) {
   }
 
   try {
-    const evRes = await db
-      .from('portal_events')
-      .select('id, course_id, title, event_type, start_at, end_at, location, link_url')
-      .is('deleted_at', null)
-      .gte('start_at', new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString())
-      .order('start_at', { ascending: true })
-      .limit(12)
-    events = Array.isArray(evRes?.data) ? evRes.data : []
+    const evRes = await safeQuery(
+      db
+        .from('portal_events')
+        .select('id, course_id, title, event_type, starts_at, ends_at, location, link_url')
+        .gte('starts_at', new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString())
+        .order('starts_at', { ascending: true })
+        .limit(12)
+    )
+    events = Array.isArray(evRes?.data)
+      ? evRes.data.map((e: any) => ({ ...e, start_at: e.starts_at, end_at: e.ends_at }))
+      : []
   } catch {
     events = []
   }

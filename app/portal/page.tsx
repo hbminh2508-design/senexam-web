@@ -77,28 +77,37 @@ export default function VnuPortalDashboardPage() {
             unreadCount={ctx.announcements.length}
           >
             <div className="space-y-5">
-              {/* Header banner */}
-              <div className="rounded-xl border border-[#E2E8E4] bg-white p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-                <div>
-                  <h1 className="text-xl font-bold text-[#14532D]">Bảng điều khiển học tập</h1>
-                  <p className="mt-1 text-sm text-[#64748B]">
-                    {ctx.branding.subtitle}
-                  </p>
-                </div>
-                <div className="grid grid-cols-3 gap-2.5 text-center">
-                  <div className="rounded-lg border border-[#E2E8E4] bg-[#F4F7F5] px-3 py-2">
-                    <div className="text-lg font-bold text-[#166534]">{ctx.stats.courseCount}</div>
-                    <div className="text-[11px] text-[#64748B]">Môn học</div>
-                  </div>
-                  <div className="rounded-lg border border-[#E2E8E4] bg-[#F4F7F5] px-3 py-2">
-                    <div className="text-lg font-bold text-[#166534]">
-                      {ctx.stats.overallProgress !== null ? `${ctx.stats.overallProgress}%` : '—'}
+              {/* Modern Hero Welcome Banner */}
+              <div className="relative overflow-hidden rounded-2xl border border-[#E2E8E4] bg-white p-6 shadow-sm">
+                <div className="absolute inset-x-0 top-0 h-1 bg-[#166534]" />
+                <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
+                  <div className="min-w-0">
+                    <div className="inline-flex items-center gap-1.5 rounded-full border border-[#86EFAC]/70 bg-[#DCFCE7] px-2.5 py-0.5 text-[11px] font-semibold text-[#14532D]">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#15803D]" />
+                      VNU Learning Portal • Tích hợp native trên SenExam
                     </div>
-                    <div className="text-[11px] text-[#64748B]">Tiến độ</div>
+                    <h1 className="mt-2.5 text-2xl font-bold tracking-tight text-[#14532D]">
+                      Xin chào, {ctx.actor.fullName}
+                    </h1>
+                    <p className="mt-1 text-sm text-[#64748B] max-w-2xl">
+                      {ctx.branding.subtitle}
+                    </p>
                   </div>
-                  <div className="rounded-lg border border-[#E2E8E4] bg-[#F4F7F5] px-3 py-2">
-                    <div className="text-lg font-bold text-[#166534]">{ctx.stats.upcomingEventsCount}</div>
-                    <div className="text-[11px] text-[#64748B]">Sắp diễn ra</div>
+                  <div className="grid grid-cols-3 gap-3 shrink-0">
+                    <div className="rounded-xl border border-[#E2E8E4] bg-[#F4F7F5] px-4 py-3 text-center">
+                      <div className="text-xl font-extrabold text-[#166534] tabular-nums">{ctx.stats.courseCount}</div>
+                      <div className="mt-0.5 text-[11px] font-medium text-[#64748B]">Môn học</div>
+                    </div>
+                    <div className="rounded-xl border border-[#E2E8E4] bg-[#F4F7F5] px-4 py-3 text-center">
+                      <div className="text-xl font-extrabold text-[#166534] tabular-nums">
+                        {ctx.stats.overallProgress !== null ? `${ctx.stats.overallProgress}%` : '—'}
+                      </div>
+                      <div className="mt-0.5 text-[11px] font-medium text-[#64748B]">Tiến độ</div>
+                    </div>
+                    <div className="rounded-xl border border-[#E2E8E4] bg-[#F4F7F5] px-4 py-3 text-center">
+                      <div className="text-xl font-extrabold text-[#166534] tabular-nums">{ctx.stats.upcomingEventsCount}</div>
+                      <div className="mt-0.5 text-[11px] font-medium text-[#64748B]">Sắp tới</div>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -179,18 +188,28 @@ export default function VnuPortalDashboardPage() {
                       {filteredCourses.map((course: any) => (
                         <article
                           key={course.id}
-                          className="relative flex flex-col rounded-xl border border-[#E2E8E4] bg-white overflow-hidden transition-colors hover:border-[#166534]/50"
+                          className="group relative flex flex-col rounded-2xl border border-[#E2E8E4] bg-white overflow-hidden shadow-[0_1px_2px_rgba(20,83,45,0.04)] transition-all duration-200 hover:-translate-y-0.5 hover:border-[#166534]/40 hover:shadow-md"
                         >
                           <div
-                            className="h-24 p-3 flex items-start justify-between text-white"
+                            className="h-24 p-3.5 flex items-start justify-between text-white relative overflow-hidden"
                             style={{ backgroundColor: course.color || '#166534' }}
                           >
-                            <div className="min-w-0">
-                              <span className="inline-block rounded bg-black/20 px-2 py-0.5 text-[10px] font-bold tracking-wide">
+                            <div className="min-w-0 flex flex-wrap items-center gap-1.5 z-10">
+                              <span className="inline-block rounded-md bg-black/25 backdrop-blur-xs px-2 py-0.5 text-[10px] font-bold tracking-wider">
                                 {course.code || 'VNU'}
                               </span>
+                              {course.source_table === 'fepn_subjects' && (
+                                <span className="inline-block rounded-md bg-white/20 px-1.5 py-0.5 text-[9px] font-semibold">
+                                  FEPN
+                                </span>
+                              )}
+                              {course.source_table === 'vnu_subjects' && (
+                                <span className="inline-block rounded-md bg-white/20 px-1.5 py-0.5 text-[9px] font-semibold">
+                                  ĐHQGHN
+                                </span>
+                              )}
                               {course.isPinned && (
-                                <span className="ml-1.5 inline-flex items-center gap-0.5 rounded bg-white/20 px-1.5 py-0.5 text-[10px]">
+                                <span className="inline-flex items-center gap-0.5 rounded-md bg-white/25 px-1.5 py-0.5 text-[10px] font-semibold">
                                   <Pin className="h-2.5 w-2.5" /> Ghim
                                 </span>
                               )}
@@ -198,7 +217,7 @@ export default function VnuPortalDashboardPage() {
                             <button
                               type="button"
                               onClick={() => setOpenMenuId(openMenuId === course.id ? null : course.id)}
-                              className="rounded p-1 hover:bg-black/20"
+                              className="z-10 rounded-md p-1 hover:bg-black/20 transition-colors"
                               aria-label="Tùy chọn môn học"
                             >
                               <MoreVertical className="h-4 w-4" />

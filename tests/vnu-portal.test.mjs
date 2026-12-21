@@ -93,12 +93,12 @@ test('VNU Portal: computeWeightedGrade ignores ungraded items (never treats as 0
   assert.equal(result.totalConfiguredWeight, 100)
 })
 
-test('VNU Portal: DEFAULT_FEPN_UTILITIES covers existing FEPN tools and marks admin tool', () => {
+test('VNU Portal: DEFAULT_FEPN_UTILITIES uses native Portal routes and marks admin tool', () => {
   const hrefs = new Set(portalUtils.DEFAULT_FEPN_UTILITIES.map((u) => u.href))
-  for (const required of ['/cong-dong', '/fepn-dashboard', '/fepn-schedule', '/fepn-gpa', '/dhqghn-dashboard', '/nopquylop', '/baucu', '/fepn-admin']) {
-    assert.ok(hrefs.has(required), `Missing FEPN utility href: ${required}`)
+  for (const required of ['/cong-dong', '/portal/courses', '/portal/calendar', '/fepn-gpa', '/dhqghn-dashboard', '/nopquylop', '/baucu', '/portal-admin']) {
+    assert.ok(hrefs.has(required), `Missing utility href: ${required}`)
   }
-  const adminUtil = portalUtils.DEFAULT_FEPN_UTILITIES.find((u) => u.href === '/fepn-admin')
+  const adminUtil = portalUtils.DEFAULT_FEPN_UTILITIES.find((u) => u.href === '/portal-admin')
   assert.equal(adminUtil.requiresAdmin, true)
 })
 
@@ -152,5 +152,5 @@ test('VNU Portal: dashboard integrates VNU Portal card with strict access gating
   assert.ok(dash.includes("key: 'vnu-portal'"))
   assert.ok(dash.includes("href: '/portal'"))
   assert.ok(dash.includes('isVerifiedVnuUser'))
-  assert.ok(dash.includes("if (item.key === 'vnu-portal')"))
+  assert.ok(dash.includes("if (item.key === 'vnu-portal' || item.key === 'dhqghn-dashboard')"))
 })

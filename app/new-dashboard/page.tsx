@@ -735,7 +735,7 @@ function NewDashboardContent() {
     )
     const isStudioSunset = Date.now() >= 1797267600000 // 2026-12-15T00:00:00+07:00
     const allowedActions = QUICK_ACTIONS.filter((item) => {
-      if (item.key === 'vnu-portal') {
+      if (item.key === 'vnu-portal' || item.key === 'dhqghn-dashboard') {
         return isVnuPortalEligible
       }
       // Sau ngày 15/12/2026, nút SenAI Studio tự động biến mất và chuyển hoàn toàn sang Sen Chat

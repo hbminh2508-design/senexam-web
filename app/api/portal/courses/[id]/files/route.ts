@@ -4,6 +4,14 @@ import { requirePortalAccess } from '@/lib/portalAuth'
 
 export const dynamic = 'force-dynamic'
 
+async function safeQuery<T = any>(builder: PromiseLike<T>): Promise<any> {
+  try {
+    return await builder
+  } catch (err: any) {
+    return { data: [], error: err }
+  }
+}
+
 export async function GET(
   request: Request,
   context: { params: Promise<{ id: string }> }
@@ -17,16 +25,17 @@ export async function GET(
   const courseId = String(id || '').trim()
   const db: any = getSupabaseAdmin()
 
-  if (courseId.startsWith('fepn-')) {
-    const rawId = courseId.slice(5)
-    const { data: materials } = await db
-      .from('fepn_materials')
-      .select('id, title, type, url, description, created_at, updated_at')
-      .eq('subject_id', rawId)
-      .order('created_at', { ascending: false })
-      .catch(() => ({ data: [] }))
+  const buildFepnFallback = async (fepnSubjectId: string) => {
+    const { data: materials } = await safeQuery(
+      db
+        .from('fepn_materials')
+        .select('id, title, type, url, description, created_at, updated_at')
+        .eq('subject_id', fepnSubjectId)
+        .order('created_at', { ascending: false })
+    )
 
-    const typeFolders = Array.from(new Set((materials || []).map((m: any) => String(m.type || 'Tài liệu khác'))))
+    const list = Array.isArray(materials) ? materials : []
+    const typeFolders = Array.from(new Set(list.map((m: any) => String(m.type || 'Tài liệu khác'))))
     const folders = typeFolders.map((name, idx) => ({
       id: `folder-${idx}`,
       name,
@@ -34,36 +43,60 @@ export async function GET(
     }))
     const folderIdByName = new Map(folders.map((f) => [f.name, f.id]))
 
-    const files = (materials || []).map((m: any) => ({
+    const files = list.map((m: any) => ({
       id: String(m.id),
       folder_id: folderIdByName.get(String(m.type || 'Tài liệu khác')) || null,
       title: m.title,
       file_type: String(m.type || 'Tài liệu'),
       url: m.url || '',
       size_bytes: null,
-      uploaded_by_name: 'Kho học liệu FEPN',
+      uploaded_by_name: 'Học liệu FEPN (đã tích hợp)',
       created_at: m.created_at,
       updated_at: m.updated_at || m.created_at,
       is_published: true,
     }))
 
-    return NextResponse.json({ folders, files, dataSource: 'legacy_fallback' })
+    return { folders, files }
+  }
+
+  if (courseId.startsWith('fepn-')) {
+    const { folders, files } = await buildFepnFallback(courseId.slice(5))
+    return NextResponse.json({ folders, files, dataSource: 'native_fepn_sync' })
   }
 
   if (courseId.startsWith('vnu-')) {
-    return NextResponse.json({ folders: [], files: [], dataSource: 'legacy_fallback' })
+    return NextResponse.json({ folders: [], files: [], dataSource: 'native_vnu_sync' })
   }
 
-  const [folderRes, fileRes] = await Promise.all([
-    db.from('portal_folders').select('*').eq('course_id', courseId).is('deleted_at', null).order('sort_order', { ascending: true }).order('name', { ascending: true }).catch(() => ({ data: [] })),
-    db.from('portal_files').select('*').eq('course_id', courseId).is('deleted_at', null).order('created_at', { ascending: false }).catch(() => ({ data: [] })),
+  const [courseRes, folderRes, fileRes] = await Promise.all([
+    safeQuery(db.from('portal_courses').select('id, source_table, source_id').eq('id', courseId).maybeSingle()),
+    safeQuery(db.from('portal_folders').select('*').eq('course_id', courseId).is('deleted_at', null).order('sort_order', { ascending: true }).order('name', { ascending: true })),
+    safeQuery(db.from('portal_files').select('*').eq('course_id', courseId).is('deleted_at', null).order('created_at', { ascending: false })),
   ])
 
-  const files = (fileRes?.data || []).filter((f: any) => actor.isAdmin || f.is_published !== false)
+  const normalizedFiles = (Array.isArray(fileRes?.data) ? fileRes.data : [])
+    .filter((f: any) => actor.isAdmin || (f.is_hidden !== true && f.is_published !== false))
+    .map((f: any) => ({
+      ...f,
+      title: f.title || f.name || 'Tài liệu',
+      url: f.url || f.external_url || '',
+      uploaded_by_name: f.uploaded_by_name || f.uploader_name || 'VNU Portal',
+      is_published: f.is_hidden !== true && f.is_published !== false,
+    }))
+
+  // Seamlessly pull native FEPN materials when the course originated from fepn_subjects and files haven't been duplicated yet
+  if (
+    normalizedFiles.length === 0 &&
+    courseRes?.data?.source_table === 'fepn_subjects' &&
+    courseRes?.data?.source_id
+  ) {
+    const { folders, files } = await buildFepnFallback(String(courseRes.data.source_id))
+    return NextResponse.json({ folders, files, dataSource: 'native_fepn_sync' })
+  }
 
   return NextResponse.json({
-    folders: folderRes?.data || [],
-    files,
+    folders: Array.isArray(folderRes?.data) ? folderRes.data : [],
+    files: normalizedFiles,
     dataSource: 'portal',
   })
 }
