@@ -21,7 +21,7 @@ import {
   Users,
   Wrench,
 } from 'lucide-react'
-import { portalFetch } from '@/components/portal/portalClient'
+import { portalFetch, portalGetCached, portalIsFresh } from '@/components/portal/portalClient'
 import { COURSE_COLOR_SWATCHES, type FepnUtilityConfig } from '@/lib/portalUtils'
 
 export type PortalAdminSection =
@@ -58,10 +58,12 @@ export default function PortalAdminClient({
 }: {
   initialSection?: PortalAdminSection
 }) {
+  const ADMIN_URL = '/api/portal/admin'
+  const cachedAdmin = portalGetCached<any>(ADMIN_URL)
   const [section, setSection] = useState<PortalAdminSection>(initialSection)
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(!cachedAdmin)
   const [error, setError] = useState<string | null>(null)
-  const [data, setData] = useState<any>(null)
+  const [data, setData] = useState<any>(cachedAdmin)
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -73,16 +75,24 @@ export default function PortalAdminClient({
   const [annForm, setAnnForm] = useState({ courseId: '', title: '', body: '', isPinned: false })
   const [eventForm, setEventForm] = useState({ courseId: '', title: '', eventType: 'exam', startAt: '', location: '' })
   const [roleForm, setRoleForm] = useState({ userId: '', role: 'editor', notes: '' })
-  const [utilities, setUtilities] = useState<FepnUtilityConfig[]>([])
-  const [branding, setBranding] = useState({ name: 'VNU Portal', subtitle: '', maintenanceMode: false, allowSelfEnroll: true })
+  const [utilities, setUtilities] = useState<FepnUtilityConfig[]>(cachedAdmin?.utilities || [])
+  const [branding, setBranding] = useState(
+    cachedAdmin?.branding || { name: 'VNU Portal', subtitle: '', maintenanceMode: false, allowSelfEnroll: true }
+  )
   const [dryRunResult, setDryRunResult] = useState<any>(null)
 
-  const load = async () => {
-    setLoading(true)
+  const load = async (force = false) => {
+    const existing = portalGetCached<any>(ADMIN_URL)
+    if (!existing) setLoading(true)
     setError(null)
-    const res = await portalFetch('/api/portal/admin')
+    if (!force && existing && portalIsFresh(ADMIN_URL, 30_000)) {
+      setData(existing)
+      setLoading(false)
+      return
+    }
+    const res = await portalFetch(ADMIN_URL)
     if (!res.ok || !res.data) {
-      setError(res.error || 'Bạn không có quyền truy cập Portal Admin.')
+      if (!existing) setError(res.error || 'Bạn không có quyền truy cập Portal Admin.')
     } else {
       setData(res.data)
       setUtilities(res.data.utilities || [])
@@ -92,7 +102,7 @@ export default function PortalAdminClient({
   }
 
   useEffect(() => {
-    void load()
+    void load(false)
   }, [])
 
   const postAction = async (payload: Record<string, any>, successMsg: string) => {
@@ -108,7 +118,7 @@ export default function PortalAdminClient({
       return null
     }
     setNotice(successMsg)
-    await load()
+    await load(true)
     return res.data
   }
 
@@ -122,7 +132,7 @@ export default function PortalAdminClient({
     if (!res.ok) setNotice(`Lỗi: ${res.error}`)
     else {
       setNotice('Đã lưu trữ (xóa mềm) thành công.')
-      await load()
+      await load(true)
     }
   }
 
@@ -196,7 +206,7 @@ export default function PortalAdminClient({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={load}
+              onClick={() => load(true)}
               className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8E4] px-3 py-1.5 text-xs font-semibold hover:bg-[#F4F7F5]"
             >
               <RefreshCw className="h-3.5 w-3.5" /> Làm mới
@@ -451,7 +461,7 @@ export default function PortalAdminClient({
               {data.roles.length === 0 ? (
                 <p className="p-4 text-xs text-[#64748B]">Chưa có phân quyền riêng nào trong portal_admin_roles.</p>
               ) : data.roles.map((r: any) => (
-                <div key={r.id} className="flex items-center justify-between px-4 py-3 text-sm">
+                <div key={r.user_id || r.id} className="flex items-center justify-between px-4 py-3 text-sm">
                   <div>
                     <div className="font-semibold">{r.profiles?.full_name || r.user_id}</div>
                     <div className="text-xs text-[#64748B]">{r.notes || r.user_id}</div>

@@ -1,5 +1,39 @@
 import { supabase } from '@/lib/supabaseClient'
 
+interface CacheEntry {
+  data: any
+  ts: number
+}
+
+const memoryCache = new Map<string, CacheEntry>()
+const DEFAULT_TTL_MS = 60_000
+
+export function portalGetCached<T = any>(url: string, maxAgeMs = DEFAULT_TTL_MS): T | null {
+  const entry = memoryCache.get(url)
+  if (!entry) return null
+  if (maxAgeMs > 0 && Date.now() - entry.ts > maxAgeMs) return entry.data as T
+  return entry.data as T
+}
+
+export function portalIsFresh(url: string, maxAgeMs = DEFAULT_TTL_MS): boolean {
+  const entry = memoryCache.get(url)
+  return Boolean(entry && Date.now() - entry.ts <= maxAgeMs)
+}
+
+export function portalSetCache(url: string, data: any) {
+  memoryCache.set(url, { data, ts: Date.now() })
+}
+
+export function portalInvalidateCache(prefix?: string) {
+  if (!prefix) {
+    memoryCache.clear()
+    return
+  }
+  for (const key of Array.from(memoryCache.keys())) {
+    if (key.startsWith(prefix)) memoryCache.delete(key)
+  }
+}
+
 export async function portalFetch<T = any>(
   url: string,
   options: RequestInit = {}
@@ -16,6 +50,8 @@ export async function portalFetch<T = any>(
     headers.set('Content-Type', 'application/json')
   }
 
+  const method = String(options.method || 'GET').toUpperCase()
+
   try {
     const res = await fetch(url, {
       ...options,
@@ -31,6 +67,11 @@ export async function portalFetch<T = any>(
         error: json?.error || `Yêu cầu thất bại (${res.status})`,
         code: json?.code,
       }
+    }
+    if (method === 'GET' && json) {
+      portalSetCache(url, json)
+    } else if (method !== 'GET') {
+      portalInvalidateCache('/api/portal/')
     }
     return { ok: true, status: res.status, data: json }
   } catch (err: any) {

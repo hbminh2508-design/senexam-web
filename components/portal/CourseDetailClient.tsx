@@ -30,7 +30,7 @@ import {
 import PortalAccessGuard from '@/components/portal/PortalAccessGuard'
 import PortalShell from '@/components/portal/PortalShell'
 import CourseWorkspaceShell from '@/components/portal/CourseWorkspaceShell'
-import { portalFetch } from '@/components/portal/portalClient'
+import { portalFetch, portalGetCached, portalIsFresh } from '@/components/portal/portalClient'
 import {
   computeWeightedGrade,
   getGradeSourceLabel,
@@ -81,64 +81,101 @@ export default function CourseDetailClient({
   courseId: string
   tab: CourseSectionTab
 }) {
-  const [loading, setLoading] = useState(true)
+  const courseUrl = `/api/portal/courses/${encodeURIComponent(courseId)}`
+  const filesUrl = `/api/portal/courses/${encodeURIComponent(courseId)}/files`
+  const gradesUrl = `/api/portal/courses/${encodeURIComponent(courseId)}/grades`
+  const discussionsUrl = `/api/portal/courses/${encodeURIComponent(courseId)}/discussions`
+
+  const initialCourse = portalGetCached<any>(courseUrl)
+  const [loading, setLoading] = useState(!initialCourse)
   const [error, setError] = useState<string | null>(null)
-  const [data, setData] = useState<any>(null)
+  const [data, setData] = useState<any>(initialCourse)
 
   // Modules state
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({})
+  const [expanded, setExpanded] = useState<Record<string, boolean>>(() => {
+    const init: Record<string, boolean> = {}
+    for (const m of initialCourse?.modules || []) init[m.id] = true
+    return init
+  })
   const [moduleSearch, setModuleSearch] = useState('')
   const [activePreviewItem, setActivePreviewItem] = useState<any | null>(null)
+  const [pdfMode, setPdfMode] = useState<'native' | 'gdocs'>('native')
 
   // Files state
-  const [filesData, setFilesData] = useState<{ folders: any[]; files: any[] }>({ folders: [], files: [] })
+  const initialFiles = portalGetCached<any>(filesUrl)
+  const [filesData, setFilesData] = useState<{ folders: any[]; files: any[] }>({
+    folders: initialFiles?.folders || [],
+    files: initialFiles?.files || [],
+  })
   const [selectedFolder, setSelectedFolder] = useState<string>('all')
   const [fileQuery, setFileQuery] = useState('')
   const [fileSort, setFileSort] = useState<'name' | 'date'>('name')
   const [previewFile, setPreviewFile] = useState<any | null>(null)
 
   // Grades state (with What-if Grades)
-  const [gradesData, setGradesData] = useState<any>(null)
+  const [gradesData, setGradesData] = useState<any>(() => portalGetCached<any>(gradesUrl))
   const [whatIfScores, setWhatIfScores] = useState<Record<string, string>>({})
 
   // Discussions state
-  const [threads, setThreads] = useState<any[]>([])
+  const [threads, setThreads] = useState<any[]>(() => portalGetCached<any>(discussionsUrl)?.threads || [])
   const [newTitle, setNewTitle] = useState('')
   const [newBody, setNewBody] = useState('')
   const [posting, setPosting] = useState(false)
 
-  const loadCourse = async () => {
-    setLoading(true)
+  const loadCourse = async (force = false) => {
+    const cached = portalGetCached<any>(courseUrl)
+    if (cached) {
+      setData(cached)
+      setLoading(false)
+      if (!force && portalIsFresh(courseUrl, 30_000)) return
+    } else {
+      setLoading(true)
+    }
     setError(null)
-    const res = await portalFetch(`/api/portal/courses/${encodeURIComponent(courseId)}`)
+    const res = await portalFetch(courseUrl)
     if (!res.ok || !res.data) {
-      setError(res.error || 'Không thể tải thông tin môn học.')
+      if (!cached) setError(res.error || 'Không thể tải thông tin môn học.')
     } else {
       setData(res.data)
-      const init: Record<string, boolean> = {}
-      for (const m of res.data.modules || []) init[m.id] = true
-      setExpanded(init)
+      setExpanded((prev) => {
+        if (Object.keys(prev).length > 0) return prev
+        const init: Record<string, boolean> = {}
+        for (const m of res.data.modules || []) init[m.id] = true
+        return init
+      })
     }
     setLoading(false)
   }
 
   useEffect(() => {
-    void loadCourse()
+    void loadCourse(false)
   }, [courseId])
 
   useEffect(() => {
     if (tab === 'files') {
-      portalFetch(`/api/portal/courses/${encodeURIComponent(courseId)}/files`).then((res) => {
-        if (res.ok && res.data) setFilesData({ folders: res.data.folders || [], files: res.data.files || [] })
-      })
+      const cached = portalGetCached<any>(filesUrl)
+      if (cached) setFilesData({ folders: cached.folders || [], files: cached.files || [] })
+      if (!portalIsFresh(filesUrl, 30_000)) {
+        portalFetch(filesUrl).then((res) => {
+          if (res.ok && res.data) setFilesData({ folders: res.data.folders || [], files: res.data.files || [] })
+        })
+      }
     } else if (tab === 'grades') {
-      portalFetch(`/api/portal/courses/${encodeURIComponent(courseId)}/grades`).then((res) => {
-        if (res.ok && res.data) setGradesData(res.data)
-      })
+      const cached = portalGetCached<any>(gradesUrl)
+      if (cached) setGradesData(cached)
+      if (!portalIsFresh(gradesUrl, 30_000)) {
+        portalFetch(gradesUrl).then((res) => {
+          if (res.ok && res.data) setGradesData(res.data)
+        })
+      }
     } else if (tab === 'discussions') {
-      portalFetch(`/api/portal/courses/${encodeURIComponent(courseId)}/discussions`).then((res) => {
-        if (res.ok && res.data) setThreads(res.data.threads || [])
-      })
+      const cached = portalGetCached<any>(discussionsUrl)
+      if (cached) setThreads(cached.threads || [])
+      if (!portalIsFresh(discussionsUrl, 30_000)) {
+        portalFetch(discussionsUrl).then((res) => {
+          if (res.ok && res.data) setThreads(res.data.threads || [])
+        })
+      }
     }
   }, [courseId, tab])
 
@@ -421,6 +458,16 @@ export default function CourseDetailClient({
                             )}
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
+                            {!isPortalAudioMaterial(activePreviewItem) && (
+                              <button
+                                type="button"
+                                onClick={() => setPdfMode((m) => (m === 'native' ? 'gdocs' : 'native'))}
+                                className="rounded-lg border border-[#E2E8E4] bg-white px-2.5 py-1 text-xs font-medium text-[#1F2937] hover:bg-[#F4F7F5]"
+                                title="Đổi trình xem nếu PDF không hiển thị"
+                              >
+                                {pdfMode === 'native' ? 'Thử Google Viewer' : 'Xem trực tiếp'}
+                              </button>
+                            )}
                             {sanitizePortalUrl(activePreviewItem.link_url) && (
                               <a
                                 href={sanitizePortalUrl(activePreviewItem.link_url)}
@@ -457,10 +504,11 @@ export default function CourseDetailClient({
                           </div>
                         ) : (
                           <iframe
-                            src={getPortalEmbedUrl(activePreviewItem.link_url, activePreviewItem.file_type)}
+                            key={`${activePreviewItem.id}-${pdfMode}`}
+                            src={getPortalEmbedUrl(activePreviewItem.link_url, activePreviewItem.file_type, pdfMode)}
                             title={activePreviewItem.title}
                             allow="autoplay; fullscreen"
-                            className="h-[560px] w-full rounded-lg border border-[#E2E8E4] bg-white"
+                            className="h-[580px] w-full rounded-lg border border-[#E2E8E4] bg-white"
                           />
                         )}
                       </div>
@@ -824,6 +872,16 @@ export default function CourseDetailClient({
                         <div className="flex items-center justify-between gap-2">
                           <span className="truncate text-sm font-bold text-[#14532D]">Xem trước: {previewFile.title}</span>
                           <div className="flex items-center gap-2 shrink-0">
+                            {!isPortalAudioMaterial(previewFile) && (
+                              <button
+                                type="button"
+                                onClick={() => setPdfMode((m) => (m === 'native' ? 'gdocs' : 'native'))}
+                                className="rounded-lg border border-[#E2E8E4] bg-white px-2.5 py-1 text-xs font-medium text-[#1F2937] hover:bg-[#F4F7F5]"
+                                title="Đổi trình xem nếu PDF không hiển thị"
+                              >
+                                {pdfMode === 'native' ? 'Thử Google Viewer' : 'Xem trực tiếp'}
+                              </button>
+                            )}
                             {sanitizePortalUrl(previewFile.url) && (
                               <a
                                 href={sanitizePortalUrl(previewFile.url)}
@@ -855,10 +913,11 @@ export default function CourseDetailClient({
                           </div>
                         ) : (
                           <iframe
-                            src={getPortalEmbedUrl(previewFile.url, previewFile.file_type)}
+                            key={`${previewFile.id}-${pdfMode}`}
+                            src={getPortalEmbedUrl(previewFile.url, previewFile.file_type, pdfMode)}
                             title={previewFile.title}
                             allow="autoplay; fullscreen"
-                            className="h-[560px] w-full rounded-lg border border-[#E2E8E4] bg-white"
+                            className="h-[580px] w-full rounded-lg border border-[#E2E8E4] bg-white"
                           />
                         )}
                       </div>

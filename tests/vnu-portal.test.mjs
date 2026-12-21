@@ -168,8 +168,16 @@ test('VNU Portal: getPortalEmbedUrl and FEPN category helpers handle Drive, YouT
     portalUtils.getPortalEmbedUrl('https://youtu.be/dQw4w9WgXcQ'),
     'https://www.youtube.com/embed/dQw4w9WgXcQ?rel=0'
   )
+  assert.equal(
+    portalUtils.getPortalEmbedUrl('https://drive.google.com/open?id=1AbC_xyz123'),
+    'https://drive.google.com/file/d/1AbC_xyz123/preview'
+  )
+  assert.equal(
+    portalUtils.getPortalEmbedUrl('https://example.com/lecture.pdf', 'pdf', 'native'),
+    'https://example.com/lecture.pdf#toolbar=1&navpanes=0'
+  )
   assert.ok(
-    portalUtils.getPortalEmbedUrl('https://example.com/lecture.pdf', 'pdf').startsWith('https://docs.google.com/viewer?url=')
+    portalUtils.getPortalEmbedUrl('https://example.com/lecture.pdf', 'pdf', 'gdocs').startsWith('https://docs.google.com/viewer?url=')
   )
   assert.equal(portalUtils.getPortalEmbedUrl('javascript:alert(1)'), '')
 

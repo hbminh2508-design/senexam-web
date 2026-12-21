@@ -389,13 +389,19 @@ export function getFepnCategoryLabel(m: {
 }
 
 /**
- * Converts Google Drive, YouTube, or direct PDF URLs into safe inline embed URLs
- * so students can read/watch every FEPN/VNU material natively inside VNU Portal.
+ * Converts Google Drive, Google Docs/Slides/Sheets, YouTube, or direct PDF URLs
+ * into safe inline embed URLs so students can read/watch every FEPN/VNU material
+ * natively inside VNU Portal.
  */
-export function getPortalEmbedUrl(rawUrl: string | null | undefined, fileType?: string | null): string {
+export function getPortalEmbedUrl(
+  rawUrl: string | null | undefined,
+  fileType?: string | null,
+  pdfMode: 'native' | 'gdocs' = 'native'
+): string {
   const url = sanitizePortalUrl(rawUrl)
   if (!url) return ''
 
+  // 1. YouTube (watch, youtu.be, shorts, embed)
   if (url.includes('youtube.com') || url.includes('youtu.be')) {
     if (url.includes('/embed/')) return url
     let videoId = ''
@@ -403,19 +409,50 @@ export function getPortalEmbedUrl(rawUrl: string | null | undefined, fileType?: 
       videoId = url.split('v=')[1]?.split('&')[0] || ''
     } else if (url.includes('youtu.be/')) {
       videoId = url.split('youtu.be/')[1]?.split('?')[0] || ''
+    } else if (url.includes('/shorts/')) {
+      videoId = url.split('/shorts/')[1]?.split('?')[0] || ''
     }
     if (videoId) return `https://www.youtube.com/embed/${videoId}?rel=0`
   }
 
+  // 2. Google Drive (supports /file/d/ID, /open?id=ID, /uc?id=ID)
   if (url.includes('drive.google.com')) {
-    const match = url.match(/\/d\/([a-zA-Z0-9_-]+)/)
-    if (match && match[1]) {
-      return `https://drive.google.com/file/d/${match[1]}/preview`
+    const pathMatch = url.match(/\/d\/([a-zA-Z0-9_-]+)/)
+    let fileId = pathMatch?.[1] || ''
+    if (!fileId) {
+      try {
+        const parsed = new URL(url)
+        fileId = parsed.searchParams.get('id') || ''
+      } catch {}
+    }
+    if (fileId) {
+      return `https://drive.google.com/file/d/${fileId}/preview`
     }
   }
 
-  if (url.toLowerCase().endsWith('.pdf') || String(fileType || '').toLowerCase() === 'pdf') {
-    return `https://docs.google.com/viewer?url=${encodeURIComponent(url)}&embedded=true`
+  // 3. Google Docs / Slides / Sheets
+  if (url.includes('docs.google.com')) {
+    const docMatch = url.match(/docs\.google\.com\/(document|presentation|spreadsheets)\/d\/([a-zA-Z0-9_-]+)/)
+    if (docMatch) {
+      return `https://docs.google.com/${docMatch[1]}/d/${docMatch[2]}/preview`
+    }
+  }
+
+  // 4. Direct PDF (handle query params like .pdf?token=...)
+  let isPdf = String(fileType || '').toLowerCase() === 'pdf'
+  if (!isPdf) {
+    try {
+      const parsed = new URL(url)
+      isPdf = parsed.pathname.toLowerCase().endsWith('.pdf')
+    } catch {
+      isPdf = url.toLowerCase().endsWith('.pdf')
+    }
+  }
+  if (isPdf) {
+    if (pdfMode === 'gdocs') {
+      return `https://docs.google.com/viewer?url=${encodeURIComponent(url)}&embedded=true`
+    }
+    return url.includes('#') ? url : `${url}#toolbar=1&navpanes=0`
   }
 
   return url

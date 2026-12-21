@@ -3,8 +3,10 @@
 import Link from 'next/link'
 import React, { useEffect, useState } from 'react'
 import { ArrowLeft, Loader2, ShieldAlert } from 'lucide-react'
-import { portalFetch } from '@/components/portal/portalClient'
+import { portalFetch, portalGetCached, portalIsFresh } from '@/components/portal/portalClient'
 import type { FepnUtilityConfig } from '@/lib/portalUtils'
+
+const OVERVIEW_URL = '/api/portal/overview'
 
 export interface PortalContextPayload {
   actor: {
@@ -41,22 +43,31 @@ interface PortalAccessGuardProps {
 }
 
 export default function PortalAccessGuard({ children }: PortalAccessGuardProps) {
-  const [loading, setLoading] = useState(true)
+  const cachedInitial = portalGetCached<PortalContextPayload>(OVERVIEW_URL)
+  const [loading, setLoading] = useState(!cachedInitial)
   const [error, setError] = useState<{ status: number; message: string } | null>(null)
-  const [payload, setPayload] = useState<PortalContextPayload | null>(null)
+  const [payload, setPayload] = useState<PortalContextPayload | null>(cachedInitial)
 
-  const load = async () => {
-    setLoading(true)
+  const load = async (force = false) => {
+    const existing = portalGetCached<PortalContextPayload>(OVERVIEW_URL)
+    if (!existing) setLoading(true)
     setError(null)
-    const res = await portalFetch<PortalContextPayload>('/api/portal/overview')
+    if (!force && existing && portalIsFresh(OVERVIEW_URL, 30_000)) {
+      setPayload(existing)
+      setLoading(false)
+      return
+    }
+    const res = await portalFetch<PortalContextPayload>(OVERVIEW_URL)
     if (!res.ok || !res.data) {
-      setError({
-        status: res.status,
-        message:
-          res.error ||
-          'VNU Portal chỉ dành cho tài khoản có email đã xác thực thuộc tên miền @vnu.edu.vn.',
-      })
-      setPayload(null)
+      if (!existing) {
+        setError({
+          status: res.status,
+          message:
+            res.error ||
+            'VNU Portal chỉ dành cho tài khoản có email đã xác thực thuộc tên miền @vnu.edu.vn.',
+        })
+        setPayload(null)
+      }
     } else {
       setPayload(res.data)
     }
@@ -64,7 +75,7 @@ export default function PortalAccessGuard({ children }: PortalAccessGuardProps) 
   }
 
   useEffect(() => {
-    void load()
+    void load(false)
   }, [])
 
   if (loading) {
@@ -122,5 +133,5 @@ export default function PortalAccessGuard({ children }: PortalAccessGuardProps) 
     )
   }
 
-  return <>{children(payload, () => { void load() })}</>
+  return <>{children(payload, () => { void load(true) })}</>
 }

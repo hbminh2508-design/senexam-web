@@ -58,7 +58,11 @@ export async function GET(request: Request) {
 
   const schemaReady = !isMissingTable(coursesRes?.error)
   const settingsMap = new Map<string, any>()
-  for (const s of settingsRes?.data || []) settingsMap.set(s.setting_key, s.setting_value)
+  for (const s of settingsRes?.data || []) {
+    const k = s.key || s.setting_key
+    const v = s.value_json ?? s.setting_value
+    if (k) settingsMap.set(k, v)
+  }
 
   return NextResponse.json({
     actor: {
@@ -350,20 +354,29 @@ export async function POST(request: Request) {
       if (!title || !code) {
         return NextResponse.json({ error: 'Vui lòng nhập đầy đủ mã và tên môn học.' }, { status: 400 })
       }
+      const slugBase = `${code}-${title}`
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 64)
+      const slug = `${slugBase || 'course'}-${Date.now().toString(36)}`
       const { data, error } = await db
         .from('portal_courses')
         .insert({
           code,
+          slug,
           title,
-          short_name: String(body.shortName || code).trim(),
+          short_title: String(body.shortName || code).trim(),
           description: String(body.description || '').trim(),
           faculty: String(body.faculty || 'Đại học Quốc gia Hà Nội').trim(),
-          school: String(body.school || 'ĐHQGHN').trim(),
+          department: String(body.school || 'ĐHQGHN').trim(),
           semester_id: body.semesterId || null,
-          academic_year: String(body.academicYear || '').trim(),
-          color: /^#[0-9a-fA-F]{6}$/.test(body.color || '') ? body.color : '#166534',
-          status: ['draft', 'published', 'archived'].includes(body.status) ? body.status : 'published',
-          credits: body.credits ? Number(body.credits) : null,
+          academic_year: String(body.academicYear || '2025-2026').trim(),
+          color_hex: /^#[0-9a-fA-F]{6}$/.test(body.color || '') ? body.color : '#166534',
+          status: ['draft', 'published', 'archived', 'hidden'].includes(body.status) ? body.status : 'published',
+          credits: body.credits ? Number(body.credits) : 3,
           created_by: actor.id,
         })
         .select()
@@ -386,8 +399,8 @@ export async function POST(request: Request) {
         .insert({
           code,
           name,
-          academic_year: String(body.academicYear || '').trim(),
-          is_current: Boolean(body.isCurrent),
+          academic_year: String(body.academicYear || '2025-2026').trim(),
+          is_active: Boolean(body.isCurrent),
         })
         .select()
         .maybeSingle()
@@ -411,7 +424,9 @@ export async function POST(request: Request) {
           body: content,
           is_pinned: Boolean(body.isPinned),
           author_id: actor.id,
-          published_at: new Date().toISOString(),
+          author_name: actor.fullName || 'Ban quản trị',
+          status: 'published',
+          publish_at: new Date().toISOString(),
         })
         .select()
         .maybeSingle()
@@ -427,16 +442,20 @@ export async function POST(request: Request) {
       if (!title || !startAt) {
         return NextResponse.json({ error: 'Thiếu tên sự kiện hoặc thời gian bắt đầu.' }, { status: 400 })
       }
+      const normalizedType =
+        body.eventType === 'quiz'
+          ? 'exam'
+          : ['class', 'exam', 'assignment', 'fepn', 'other'].includes(body.eventType)
+          ? body.eventType
+          : 'class'
       const { data, error } = await db
         .from('portal_events')
         .insert({
           course_id: body.courseId || null,
           title,
-          event_type: ['class', 'exam', 'assignment', 'quiz', 'fepn', 'other'].includes(body.eventType)
-            ? body.eventType
-            : 'class',
-          start_at: startAt,
-          end_at: body.endAt || null,
+          event_type: normalizedType,
+          starts_at: new Date(startAt).toISOString(),
+          ends_at: body.endAt ? new Date(body.endAt).toISOString() : null,
           location: String(body.location || '').trim(),
           link_url: sanitizePortalUrl(body.linkUrl),
           created_by: actor.id,
@@ -465,7 +484,7 @@ export async function POST(request: Request) {
           external_url: sanitizePortalUrl(body.externalUrl),
           max_score: Number(body.maxScore || 10),
           due_at: body.dueAt || null,
-          is_published: true,
+          status: 'published',
         })
         .select()
         .maybeSingle()
@@ -509,12 +528,12 @@ export async function POST(request: Request) {
         .from('portal_feature_settings')
         .upsert(
           {
-            setting_key: key,
-            setting_value: body.value,
+            key,
+            value_json: body.value,
             updated_by: actor.id,
             updated_at: new Date().toISOString(),
           },
-          { onConflict: 'setting_key' }
+          { onConflict: 'key' }
         )
       if (error) return NextResponse.json({ error: error.message }, { status: 500 })
       await logPortalAudit(actor, 'save_settings', 'portal_feature_settings', key, {})
@@ -537,7 +556,6 @@ export async function POST(request: Request) {
           {
             user_id: userId,
             role,
-            notes: String(body.notes || '').trim(),
             granted_by: actor.id,
             updated_at: new Date().toISOString(),
           },
@@ -580,11 +598,18 @@ export async function DELETE(request: Request) {
     return NextResponse.json({ error: 'Tham số xóa mềm không hợp lệ.' }, { status: 400 })
   }
 
+  const softDeleteTables = new Set([
+    'portal_courses',
+    'portal_modules',
+    'portal_module_items',
+    'portal_announcements',
+    'portal_files',
+  ])
+
   const db: any = getSupabaseAdmin()
-  const { error } = await db
-    .from(table)
-    .update({ deleted_at: new Date().toISOString() })
-    .eq('id', id)
+  const { error } = softDeleteTables.has(table)
+    ? await db.from(table).update({ deleted_at: new Date().toISOString() }).eq('id', id)
+    : await db.from(table).delete().eq('id', id)
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   await logPortalAudit(actor, 'soft_delete', table, id, {})
