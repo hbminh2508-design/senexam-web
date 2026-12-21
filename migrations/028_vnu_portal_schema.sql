@@ -25,31 +25,6 @@ AS $$
   );
 $$;
 
--- Helper function: checks explicit Portal admin roles (email @vnu.edu.vn never grants admin)
-CREATE OR REPLACE FUNCTION public.is_portal_admin(min_role TEXT DEFAULT 'editor')
-RETURNS BOOLEAN
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = public
-AS $$
-  SELECT EXISTS (
-    SELECT 1
-    FROM public.profiles p
-    WHERE p.id = auth.uid()
-      AND LOWER(COALESCE(p.role, '')) IN ('admin', 'collab')
-  ) OR EXISTS (
-    SELECT 1
-    FROM public.portal_admin_roles r
-    WHERE r.user_id = auth.uid()
-      AND (
-        (min_role = 'editor' AND r.role IN ('editor', 'admin', 'super_admin')) OR
-        (min_role = 'admin' AND r.role IN ('admin', 'super_admin')) OR
-        (min_role = 'super_admin' AND r.role = 'super_admin')
-      )
-  );
-$$;
-
 -- 1. HỌC KỲ (portal_semesters)
 CREATE TABLE IF NOT EXISTS public.portal_semesters (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -73,6 +48,32 @@ CREATE TABLE IF NOT EXISTS public.portal_admin_roles (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Helper function: checks explicit Portal admin roles (email @vnu.edu.vn never grants admin)
+-- Defined after portal_admin_roles so PostgreSQL validates the table reference cleanly.
+CREATE OR REPLACE FUNCTION public.is_portal_admin(min_role TEXT DEFAULT 'editor')
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.profiles p
+    WHERE p.id = auth.uid()
+      AND LOWER(COALESCE(p.role, '')) IN ('admin', 'collab')
+  ) OR EXISTS (
+    SELECT 1
+    FROM public.portal_admin_roles r
+    WHERE r.user_id = auth.uid()
+      AND (
+        (min_role = 'editor' AND r.role IN ('editor', 'admin', 'super_admin')) OR
+        (min_role = 'admin' AND r.role IN ('admin', 'super_admin')) OR
+        (min_role = 'super_admin' AND r.role = 'super_admin')
+      )
+  );
+$$;
 
 -- 3. MÔN HỌC (portal_courses)
 CREATE TABLE IF NOT EXISTS public.portal_courses (
