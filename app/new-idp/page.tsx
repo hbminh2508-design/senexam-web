@@ -395,19 +395,9 @@ function IdpAuthContent() {
       console.warn('Lỗi kiểm tra quyền Admin khi điều hướng:', e)
     }
 
-    if (isVnu) {
-      if (typeof window !== 'undefined') {
-        if (window.location.hostname.startsWith('tsv.fepn.') || window.location.hostname.startsWith('fepn.')) {
-          router.push('/fepn-dashboard')
-          return
-        }
-        if (window.location.hostname === 'localhost') {
-          router.push('/fepn-dashboard')
-          return
-        }
-        window.location.href = 'https://tsv.fepn.senexam.me/fepn-dashboard'
-        return
-      }
+    // Chỉ chuyển về FEPN nếu người dùng đăng nhập từ tên miền FEPN.
+    // Tài khoản @vnu.edu.vn đăng nhập trên senexam.me sẽ vào /new-dashboard để truy cập VNU Portal.
+    if (isVnu && typeof window !== 'undefined' && (window.location.hostname.startsWith('tsv.fepn.') || window.location.hostname.startsWith('fepn.'))) {
       router.push('/fepn-dashboard')
       return
     }

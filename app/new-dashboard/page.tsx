@@ -731,7 +731,7 @@ function NewDashboardContent() {
       userEmail === 'hoangbinhminh2508@gmail.com'
     const isVnuPortalEligible = isVerifiedVnuUser(
       { email: userEmail, email_confirmed_at: userEmailConfirmed ? 'verified' : null },
-      userRole
+      isAdmin ? 'admin' : userRole
     )
     const isStudioSunset = Date.now() >= 1797267600000 // 2026-12-15T00:00:00+07:00
     const allowedActions = QUICK_ACTIONS.filter((item) => {

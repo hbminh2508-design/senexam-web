@@ -40,7 +40,12 @@ function getAnonClient(): SupabaseClient<Database> {
 
 // Xác thực người dùng từ access token gửi qua header Authorization: Bearer <token>,
 // hoặc query param ?token= (dùng cho các thẻ <a>/<iframe> không gắn được header, vd tải tài liệu VIP).
-export async function getUserFromRequest(request: Request): Promise<{ id: string; email?: string } | null> {
+export async function getUserFromRequest(request: Request): Promise<{
+  id: string
+  email?: string
+  email_confirmed_at?: string | null
+  confirmed_at?: string | null
+} | null> {
   const authHeader = request.headers.get('authorization') || request.headers.get('Authorization')
   const bearerMatch = authHeader?.match(/^Bearer\s+(.+)$/i)
   const bearerToken = bearerMatch ? bearerMatch[1].trim() : null
@@ -96,7 +101,12 @@ export async function getUserFromRequest(request: Request): Promise<{ id: string
   try {
     const { data, error } = await getAnonClient().auth.getUser(token)
     if (error || !data?.user) return null
-    return { id: data.user.id, email: data.user.email }
+    return {
+      id: data.user.id,
+      email: data.user.email,
+      email_confirmed_at: data.user.email_confirmed_at ?? null,
+      confirmed_at: (data.user as any).confirmed_at ?? null,
+    }
   } catch {
     return null
   }
