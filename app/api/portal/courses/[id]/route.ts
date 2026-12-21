@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin'
 import { requirePortalAccess } from '@/lib/portalAuth'
+import { FEPN_CATEGORY_LABELS, getFepnCategoryKey, isPortalAudioMaterial } from '@/lib/portalUtils'
 
 export const dynamic = 'force-dynamic'
 
@@ -10,6 +11,54 @@ async function safeQuery<T = any>(builder: PromiseLike<T>): Promise<any> {
   } catch (err: any) {
     return { data: [], error: err }
   }
+}
+
+async function buildFepnModules(db: any, fepnSubjectId: string) {
+  const { data: materials } = await safeQuery(
+    db
+      .from('fepn_materials')
+      .select('id, subject_id, category, title, description, file_url, file_type, extra_info, created_at')
+      .eq('subject_id', fepnSubjectId)
+      .order('created_at', { ascending: false })
+  )
+
+  const list = Array.isArray(materials) ? materials : []
+  const orderKeys = ['slides', 'exercises', 'videos', 'exams', 'recordings']
+  const modules: any[] = []
+
+  orderKeys.forEach((key, idx) => {
+    const items = list.filter((m: any) => getFepnCategoryKey(m) === key)
+    if (items.length === 0) return
+    modules.push({
+      id: `fepn-cat-${key}`,
+      title: FEPN_CATEGORY_LABELS[key] || key,
+      description: `${items.length} học liệu tích hợp native`,
+      sort_order: idx,
+      items: items.map((m: any, mIdx: number) => ({
+        id: `mat-${m.id}`,
+        title: m.title,
+        item_type: isPortalAudioMaterial(m)
+          ? 'audio'
+          : key === 'videos'
+          ? 'video'
+          : key === 'exams'
+          ? 'exam'
+          : key === 'exercises'
+          ? 'assignment'
+          : 'slide',
+        category: key,
+        file_type: m.file_type || key,
+        extra_info: m.extra_info || '',
+        link_url: m.file_url || '',
+        description: m.description || '',
+        created_at: m.created_at,
+        is_completed: false,
+        sort_order: mIdx,
+      })),
+    })
+  })
+
+  return modules
 }
 
 export async function GET(
@@ -119,51 +168,16 @@ export async function GET(
 
   if (courseId.startsWith('fepn-')) {
     const rawId = courseId.slice(5)
-    const { data: subj } = await db
-      .from('fepn_subjects')
-      .select('*')
-      .eq('id', rawId)
-      .maybeSingle()
+    const { data: subj } = await safeQuery(
+      db.from('fepn_subjects').select('*').eq('id', rawId).maybeSingle()
+    )
 
     if (!subj) return NextResponse.json({ error: 'Không tìm thấy môn học.' }, { status: 404 })
 
-    const { data: materials } = await safeQuery(
-      db
-        .from('fepn_materials')
-        .select('id, title, type, url, description, created_at')
-        .eq('subject_id', rawId)
-        .order('created_at', { ascending: false })
-    )
-
-    const grouped = new Map<string, any[]>()
-    for (const m of materials || []) {
-      const key = String(m.type || 'Tài liệu khác')
-      if (!grouped.has(key)) grouped.set(key, [])
-      grouped.get(key)!.push(m)
-    }
-
-    const modules = Array.from(grouped.entries()).map(([typeName, list], idx) => ({
-      id: `fepn-type-${idx}`,
-      title: typeName,
-      description: `${list.length} tài liệu được liên kết từ kho học liệu FEPN`,
-      sort_order: idx,
-      items: list.map((m: any, mIdx: number) => ({
-        id: `mat-${m.id}`,
-        title: m.title,
-        item_type: String(m.type || '').toLowerCase().includes('video')
-          ? 'video'
-          : String(m.type || '').toLowerCase().includes('đề')
-          ? 'quiz'
-          : 'pdf',
-        link_url: m.url || '/fepn-dashboard',
-        description: m.description || '',
-        is_completed: false,
-        sort_order: mIdx,
-      })),
-    }))
+    const modules = await buildFepnModules(db, rawId)
 
     return NextResponse.json({
-      dataSource: 'legacy_fallback',
+      dataSource: 'native_fepn_sync',
       course: {
         id: courseId,
         code: subj.code || 'FEPN',
@@ -187,12 +201,14 @@ export async function GET(
   }
 
   // Primary `portal_courses` lookup
-  const { data: course, error } = await db
-    .from('portal_courses')
-    .select('*')
-    .eq('id', courseId)
-    .is('deleted_at', null)
-    .maybeSingle()
+  const { data: course, error } = await safeQuery(
+    db
+      .from('portal_courses')
+      .select('*')
+      .eq('id', courseId)
+      .is('deleted_at', null)
+      .maybeSingle()
+  )
 
   if (error || !course) {
     return NextResponse.json({ error: 'Không tìm thấy môn học.' }, { status: 404 })
@@ -202,13 +218,13 @@ export async function GET(
   }
 
   const [modRes, itemRes, progRes, annRes, asgRes, quizRes, enrRes] = await Promise.all([
-    db.from('portal_modules').select('*').eq('course_id', courseId).is('deleted_at', null).order('sort_order', { ascending: true }),
-    db.from('portal_module_items').select('*').eq('course_id', courseId).is('deleted_at', null).order('sort_order', { ascending: true }),
-    db.from('portal_progress').select('item_id, is_completed, completed_at').eq('user_id', actor.id).eq('course_id', courseId),
-    db.from('portal_announcements').select('*').eq('course_id', courseId).is('deleted_at', null).order('is_pinned', { ascending: false }).order('created_at', { ascending: false }),
-    db.from('portal_assignments').select('*').eq('course_id', courseId).is('deleted_at', null).order('due_at', { ascending: true }),
-    db.from('portal_quiz_links').select('*, exams(id, title, time_limit, status)').eq('course_id', courseId).is('deleted_at', null).order('sort_order', { ascending: true }),
-    db.from('portal_enrollments').select('user_id, role_in_course, profiles(id, full_name, avatar_url)').eq('course_id', courseId).limit(100),
+    safeQuery(db.from('portal_modules').select('*').eq('course_id', courseId).is('deleted_at', null).order('sort_order', { ascending: true })),
+    safeQuery(db.from('portal_module_items').select('*').eq('course_id', courseId).is('deleted_at', null).order('sort_order', { ascending: true })),
+    safeQuery(db.from('portal_progress').select('item_id, is_completed, completed_at').eq('user_id', actor.id).eq('course_id', courseId)),
+    safeQuery(db.from('portal_announcements').select('*').eq('course_id', courseId).is('deleted_at', null).order('is_pinned', { ascending: false }).order('created_at', { ascending: false })),
+    safeQuery(db.from('portal_assignments').select('*').eq('course_id', courseId).is('deleted_at', null).order('due_at', { ascending: true })),
+    safeQuery(db.from('portal_quiz_links').select('*, exams(id, title, time_limit, status)').eq('course_id', courseId).order('sort_order', { ascending: true })),
+    safeQuery(db.from('portal_enrollments').select('user_id, role, profiles(id, full_name, avatar_url)').eq('course_id', courseId).limit(100)),
   ])
 
   const doneSet = new Set(
@@ -216,28 +232,41 @@ export async function GET(
   )
 
   const items = (itemRes?.data || [])
-    .filter((it: any) => actor.isAdmin || it.is_published !== false)
-    .map((it: any) => ({ ...it, is_completed: doneSet.has(it.id) }))
+    .filter((it: any) => actor.isAdmin || it.status !== 'draft')
+    .map((it: any) => ({
+      ...it,
+      link_url: it.link_url || it.external_url || '',
+      is_completed: doneSet.has(it.id),
+    }))
 
-  const modules = (modRes?.data || [])
-    .filter((m: any) => actor.isAdmin || m.is_published !== false)
+  let modules = (modRes?.data || [])
+    .filter((m: any) => actor.isAdmin || m.status !== 'draft')
     .map((m: any) => ({
       ...m,
       items: items.filter((it: any) => it.module_id === m.id),
     }))
 
+  // If this migrated course originated from fepn_subjects and has no portal_modules yet, load native FEPN modules directly
+  if (modules.length === 0 && course.source_table === 'fepn_subjects' && course.source_id) {
+    modules = await buildFepnModules(db, String(course.source_id))
+  }
+
   return NextResponse.json({
     dataSource: 'portal',
-    course,
+    course: {
+      ...course,
+      color: course.color || course.color_hex || '#166534',
+      syllabus_html: course.syllabus_html || course.syllabus_md || course.description || '',
+    },
     modules,
-    announcements: annRes?.data || [],
-    assignments: (asgRes?.data || []).filter((a: any) => actor.isAdmin || a.is_published !== false),
-    quizzes: (quizRes?.data || []).filter((q: any) => actor.isAdmin || q.is_published !== false),
+    announcements: (annRes?.data || []).map((a: any) => ({ ...a, published_at: a.published_at || a.publish_at || a.created_at })),
+    assignments: (asgRes?.data || []).filter((a: any) => actor.isAdmin || a.status !== 'draft'),
+    quizzes: (quizRes?.data || []).filter((q: any) => actor.isAdmin || q.status !== 'draft'),
     people: (enrRes?.data || []).map((e: any) => ({
       id: e.user_id,
       fullName: e.profiles?.full_name || 'Sinh viên ĐHQGHN',
       avatarUrl: e.profiles?.avatar_url || '',
-      roleInCourse: e.role_in_course || 'student',
+      roleInCourse: e.role || 'student',
     })),
   })
 }

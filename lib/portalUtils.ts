@@ -348,3 +348,75 @@ export function getGradeSourceLabel(
       return { label: 'Chưa phân loại', className: 'bg-slate-100 text-slate-600 border-slate-200' }
   }
 }
+
+export const FEPN_CATEGORY_LABELS: Record<string, string> = {
+  slides: 'Slide bài giảng',
+  exercises: 'Bài tập & Thực hành',
+  videos: 'Video bài giảng',
+  exams: 'Đề thi & Đề cương',
+  recordings: 'Ghi âm bài giảng',
+}
+
+export function isPortalAudioMaterial(m: {
+  category?: string | null
+  file_type?: string | null
+  extra_info?: string | null
+} | null | undefined): boolean {
+  if (!m) return false
+  const cat = String(m.category || '').toLowerCase()
+  const ft = String(m.file_type || '').toLowerCase()
+  const extra = String(m.extra_info || '')
+  return cat === 'recordings' || cat === 'recording' || ft === 'audio' || extra.includes('[AUDIO_RECORDING]')
+}
+
+export function getFepnCategoryKey(m: {
+  category?: string | null
+  file_type?: string | null
+  extra_info?: string | null
+}): string {
+  if (isPortalAudioMaterial(m)) return 'recordings'
+  const cat = String(m.category || '').toLowerCase().trim()
+  if (cat in FEPN_CATEGORY_LABELS) return cat
+  return 'slides'
+}
+
+export function getFepnCategoryLabel(m: {
+  category?: string | null
+  file_type?: string | null
+  extra_info?: string | null
+}): string {
+  return FEPN_CATEGORY_LABELS[getFepnCategoryKey(m)] || 'Tài liệu học tập'
+}
+
+/**
+ * Converts Google Drive, YouTube, or direct PDF URLs into safe inline embed URLs
+ * so students can read/watch every FEPN/VNU material natively inside VNU Portal.
+ */
+export function getPortalEmbedUrl(rawUrl: string | null | undefined, fileType?: string | null): string {
+  const url = sanitizePortalUrl(rawUrl)
+  if (!url) return ''
+
+  if (url.includes('youtube.com') || url.includes('youtu.be')) {
+    if (url.includes('/embed/')) return url
+    let videoId = ''
+    if (url.includes('v=')) {
+      videoId = url.split('v=')[1]?.split('&')[0] || ''
+    } else if (url.includes('youtu.be/')) {
+      videoId = url.split('youtu.be/')[1]?.split('?')[0] || ''
+    }
+    if (videoId) return `https://www.youtube.com/embed/${videoId}?rel=0`
+  }
+
+  if (url.includes('drive.google.com')) {
+    const match = url.match(/\/d\/([a-zA-Z0-9_-]+)/)
+    if (match && match[1]) {
+      return `https://drive.google.com/file/d/${match[1]}/preview`
+    }
+  }
+
+  if (url.toLowerCase().endsWith('.pdf') || String(fileType || '').toLowerCase() === 'pdf') {
+    return `https://docs.google.com/viewer?url=${encodeURIComponent(url)}&embedded=true`
+  }
+
+  return url
+}

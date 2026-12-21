@@ -280,6 +280,36 @@ export default function VnuPortalDashboardPage() {
                               {course.academic_year ? ` • ${course.academic_year}` : ''}
                             </p>
 
+                            {course.materialStats && course.materialStats.total > 0 && (
+                              <div className="mt-2.5 flex flex-wrap gap-1 text-[10px] font-semibold">
+                                {course.materialStats.slides > 0 && (
+                                  <span className="rounded-md bg-[#DCFCE7] px-1.5 py-0.5 text-[#14532D]">
+                                    {course.materialStats.slides} Slide
+                                  </span>
+                                )}
+                                {course.materialStats.exercises > 0 && (
+                                  <span className="rounded-md bg-amber-50 px-1.5 py-0.5 text-amber-800 border border-amber-200/70">
+                                    {course.materialStats.exercises} Bài tập
+                                  </span>
+                                )}
+                                {course.materialStats.videos > 0 && (
+                                  <span className="rounded-md bg-sky-50 px-1.5 py-0.5 text-sky-800 border border-sky-200/70">
+                                    {course.materialStats.videos} Video
+                                  </span>
+                                )}
+                                {course.materialStats.exams > 0 && (
+                                  <span className="rounded-md bg-rose-50 px-1.5 py-0.5 text-rose-800 border border-rose-200/70">
+                                    {course.materialStats.exams} Đề thi
+                                  </span>
+                                )}
+                                {course.materialStats.recordings > 0 && (
+                                  <span className="rounded-md bg-purple-50 px-1.5 py-0.5 text-purple-800 border border-purple-200/70">
+                                    {course.materialStats.recordings} Ghi âm
+                                  </span>
+                                )}
+                              </div>
+                            )}
+
                             {/* Progress */}
                             <div className="mt-3">
                               <div className="flex items-center justify-between text-[11px] text-[#64748B] mb-1">

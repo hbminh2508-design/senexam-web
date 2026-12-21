@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin'
 import { requirePortalAccess } from '@/lib/portalAuth'
+import { FEPN_CATEGORY_LABELS, getFepnCategoryKey, getFepnCategoryLabel } from '@/lib/portalUtils'
 
 export const dynamic = 'force-dynamic'
 
@@ -29,32 +30,39 @@ export async function GET(
     const { data: materials } = await safeQuery(
       db
         .from('fepn_materials')
-        .select('id, title, type, url, description, created_at, updated_at')
+        .select('id, subject_id, category, title, description, file_url, file_type, extra_info, created_at')
         .eq('subject_id', fepnSubjectId)
         .order('created_at', { ascending: false })
     )
 
     const list = Array.isArray(materials) ? materials : []
-    const typeFolders = Array.from(new Set(list.map((m: any) => String(m.type || 'Tài liệu khác'))))
-    const folders = typeFolders.map((name, idx) => ({
-      id: `folder-${idx}`,
-      name,
+    const orderKeys = ['slides', 'exercises', 'videos', 'exams', 'recordings']
+    const presentKeys = orderKeys.filter((k) => list.some((m: any) => getFepnCategoryKey(m) === k))
+    const folders = presentKeys.map((k) => ({
+      id: `folder-${k}`,
+      name: FEPN_CATEGORY_LABELS[k] || k,
       parent_id: null,
     }))
-    const folderIdByName = new Map(folders.map((f) => [f.name, f.id]))
 
-    const files = list.map((m: any) => ({
-      id: String(m.id),
-      folder_id: folderIdByName.get(String(m.type || 'Tài liệu khác')) || null,
-      title: m.title,
-      file_type: String(m.type || 'Tài liệu'),
-      url: m.url || '',
-      size_bytes: null,
-      uploaded_by_name: 'Học liệu FEPN (đã tích hợp)',
-      created_at: m.created_at,
-      updated_at: m.updated_at || m.created_at,
-      is_published: true,
-    }))
+    const files = list.map((m: any) => {
+      const key = getFepnCategoryKey(m)
+      return {
+        id: String(m.id),
+        folder_id: `folder-${key}`,
+        category: key,
+        title: m.title,
+        description: m.description || '',
+        file_type: m.file_type || key,
+        category_label: getFepnCategoryLabel(m),
+        url: m.file_url || '',
+        extra_info: m.extra_info || '',
+        size_bytes: null,
+        uploaded_by_name: 'Học liệu FEPN',
+        created_at: m.created_at,
+        updated_at: m.created_at,
+        is_published: true,
+      }
+    })
 
     return { folders, files }
   }

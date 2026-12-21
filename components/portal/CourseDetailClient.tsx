@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import dynamic from 'next/dynamic'
 import React, { useEffect, useMemo, useState } from 'react'
 import {
   Award,
@@ -12,9 +13,11 @@ import {
   Circle,
   Download,
   ExternalLink,
+  Eye,
   FileText,
   Folder,
   FolderOpen,
+  Headphones,
   Loader2,
   MessageSquare,
   PlayCircle,
@@ -22,6 +25,7 @@ import {
   Search,
   Send,
   Users,
+  X,
 } from 'lucide-react'
 import PortalAccessGuard from '@/components/portal/PortalAccessGuard'
 import PortalShell from '@/components/portal/PortalShell'
@@ -30,8 +34,14 @@ import { portalFetch } from '@/components/portal/portalClient'
 import {
   computeWeightedGrade,
   getGradeSourceLabel,
+  getPortalEmbedUrl,
+  isPortalAudioMaterial,
   sanitizePortalUrl,
 } from '@/lib/portalUtils'
+
+const FepnAudioLectureViewer = dynamic(() => import('@/components/FepnAudioLectureViewer'), {
+  ssr: false,
+})
 
 export type CourseSectionTab =
   | 'home'
@@ -49,12 +59,15 @@ function itemIcon(type: string) {
   switch (type) {
     case 'video':
       return <PlayCircle className="h-4 w-4 text-sky-600 shrink-0" />
+    case 'audio':
+      return <Headphones className="h-4 w-4 text-purple-600 shrink-0" />
     case 'quiz':
     case 'exam':
       return <Award className="h-4 w-4 text-[#166534] shrink-0" />
     case 'pdf':
     case 'slide':
     case 'doc':
+    case 'assignment':
       return <FileText className="h-4 w-4 text-amber-600 shrink-0" />
     default:
       return <BookOpen className="h-4 w-4 text-[#166534] shrink-0" />
@@ -75,6 +88,7 @@ export default function CourseDetailClient({
   // Modules state
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const [moduleSearch, setModuleSearch] = useState('')
+  const [activePreviewItem, setActivePreviewItem] = useState<any | null>(null)
 
   // Files state
   const [filesData, setFilesData] = useState<{ folders: any[]; files: any[] }>({ folders: [], files: [] })
@@ -344,14 +358,13 @@ export default function CourseDetailClient({
                                           {itemIcon(it.item_type)}
                                           {safeHref ? (
                                             isExternal ? (
-                                              <a
-                                                href={safeHref}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                className="truncate text-sm font-medium text-[#1F2937] hover:text-[#166534] inline-flex items-center gap-1"
+                                              <button
+                                                type="button"
+                                                onClick={() => setActivePreviewItem(it)}
+                                                className="truncate text-left text-sm font-medium text-[#1F2937] hover:text-[#166534] inline-flex items-center gap-1.5"
                                               >
-                                                {it.title} <ExternalLink className="h-3 w-3 text-[#64748B]" />
-                                              </a>
+                                                <span className="truncate">{it.title}</span>
+                                              </button>
                                             ) : (
                                               <Link href={safeHref} className="truncate text-sm font-medium text-[#1F2937] hover:text-[#166534]">
                                                 {it.title}
@@ -361,9 +374,31 @@ export default function CourseDetailClient({
                                             <span className="truncate text-sm font-medium text-[#1F2937]">{it.title}</span>
                                           )}
                                         </div>
-                                        <span className="shrink-0 rounded bg-[#F4F7F5] px-2 py-0.5 text-[10px] font-semibold uppercase text-[#64748B]">
-                                          {it.item_type}
-                                        </span>
+                                        <div className="flex items-center gap-1.5 shrink-0">
+                                          {safeHref && isExternal && (
+                                            <>
+                                              <button
+                                                type="button"
+                                                onClick={() => setActivePreviewItem(it)}
+                                                className="inline-flex items-center gap-1 rounded-md border border-[#E2E8E4] bg-white px-2 py-0.5 text-[11px] font-semibold text-[#166534] hover:bg-[#DCFCE7]"
+                                              >
+                                                <Eye className="h-3 w-3" /> Xem
+                                              </button>
+                                              <a
+                                                href={safeHref}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                title="Mở liên kết gốc"
+                                                className="rounded-md border border-[#E2E8E4] p-1 text-[#64748B] hover:text-[#166534] hover:bg-[#F4F7F5]"
+                                              >
+                                                <ExternalLink className="h-3 w-3" />
+                                              </a>
+                                            </>
+                                          )}
+                                          <span className="rounded bg-[#F4F7F5] px-2 py-0.5 text-[10px] font-semibold uppercase text-[#64748B]">
+                                            {it.item_type}
+                                          </span>
+                                        </div>
                                       </li>
                                     )
                                   })}
@@ -372,6 +407,62 @@ export default function CourseDetailClient({
                             </div>
                           )
                         })}
+                      </div>
+                    )}
+
+                    {/* Native Inline Resource Viewer (Drive / YouTube / PDF / Audio) */}
+                    {activePreviewItem && (
+                      <div className="rounded-xl border border-[#166534]/30 bg-[#F4F7F5] p-3.5 space-y-2.5 shadow-sm">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-bold text-[#14532D]">{activePreviewItem.title}</p>
+                            {activePreviewItem.description && (
+                              <p className="truncate text-xs text-[#64748B]">{activePreviewItem.description}</p>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            {sanitizePortalUrl(activePreviewItem.link_url) && (
+                              <a
+                                href={sanitizePortalUrl(activePreviewItem.link_url)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8E4] bg-white px-2.5 py-1 text-xs font-semibold text-[#166534] hover:bg-[#DCFCE7]"
+                              >
+                                Mở tab mới <ExternalLink className="h-3 w-3" />
+                              </a>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setActivePreviewItem(null)}
+                              className="rounded-lg border border-[#E2E8E4] bg-white p-1 text-[#64748B] hover:text-[#1F2937]"
+                              aria-label="Đóng trình xem"
+                            >
+                              <X className="h-4 w-4" />
+                            </button>
+                          </div>
+                        </div>
+                        {isPortalAudioMaterial(activePreviewItem) ? (
+                          <div className="rounded-lg border border-[#E2E8E4] bg-white p-3">
+                            <FepnAudioLectureViewer
+                              material={{
+                                id: String(activePreviewItem.id),
+                                title: activePreviewItem.title,
+                                file_url: sanitizePortalUrl(activePreviewItem.link_url),
+                                description: activePreviewItem.description || '',
+                                extra_info: activePreviewItem.extra_info || '',
+                                created_at: activePreviewItem.created_at,
+                              }}
+                              isAdmin={ctx.actor.isAdmin}
+                            />
+                          </div>
+                        ) : (
+                          <iframe
+                            src={getPortalEmbedUrl(activePreviewItem.link_url, activePreviewItem.file_type)}
+                            title={activePreviewItem.title}
+                            allow="autoplay; fullscreen"
+                            className="h-[560px] w-full rounded-lg border border-[#E2E8E4] bg-white"
+                          />
+                        )}
                       </div>
                     )}
                   </div>
@@ -729,18 +820,47 @@ export default function CourseDetailClient({
                     </div>
 
                     {previewFile && (
-                      <div className="rounded-xl border border-[#E2E8E4] bg-[#F4F7F5] p-3 space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-bold text-[#14532D]">Xem trước: {previewFile.title}</span>
-                          <button type="button" onClick={() => setPreviewFile(null)} className="text-xs font-semibold text-[#64748B] hover:text-[#1F2937]">
-                            Đóng
-                          </button>
+                      <div className="rounded-xl border border-[#166534]/30 bg-[#F4F7F5] p-3.5 space-y-2.5 shadow-sm">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-sm font-bold text-[#14532D]">Xem trước: {previewFile.title}</span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            {sanitizePortalUrl(previewFile.url) && (
+                              <a
+                                href={sanitizePortalUrl(previewFile.url)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8E4] bg-white px-2.5 py-1 text-xs font-semibold text-[#166534] hover:bg-[#DCFCE7]"
+                              >
+                                Mở tab mới <ExternalLink className="h-3 w-3" />
+                              </a>
+                            )}
+                            <button type="button" onClick={() => setPreviewFile(null)} className="rounded-lg border border-[#E2E8E4] bg-white px-2 py-1 text-xs font-semibold text-[#64748B] hover:text-[#1F2937]">
+                              Đóng
+                            </button>
+                          </div>
                         </div>
-                        <iframe
-                          src={sanitizePortalUrl(previewFile.url)}
-                          title={previewFile.title}
-                          className="h-[460px] w-full rounded-lg border border-[#E2E8E4] bg-white"
-                        />
+                        {isPortalAudioMaterial(previewFile) ? (
+                          <div className="rounded-lg border border-[#E2E8E4] bg-white p-3">
+                            <FepnAudioLectureViewer
+                              material={{
+                                id: String(previewFile.id),
+                                title: previewFile.title,
+                                file_url: sanitizePortalUrl(previewFile.url),
+                                description: previewFile.description || '',
+                                extra_info: previewFile.extra_info || '',
+                                created_at: previewFile.created_at,
+                              }}
+                              isAdmin={ctx.actor.isAdmin}
+                            />
+                          </div>
+                        ) : (
+                          <iframe
+                            src={getPortalEmbedUrl(previewFile.url, previewFile.file_type)}
+                            title={previewFile.title}
+                            allow="autoplay; fullscreen"
+                            className="h-[560px] w-full rounded-lg border border-[#E2E8E4] bg-white"
+                          />
+                        )}
                       </div>
                     )}
                   </div>

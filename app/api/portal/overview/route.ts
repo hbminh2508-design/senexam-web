@@ -119,7 +119,7 @@ export async function GET(request: Request) {
       .map((c) => `${c.source_table}:${c.source_id}`)
   )
 
-  const [vnuRes, fepnRes] = await Promise.all([
+  const [vnuRes, fepnRes, fepnMatRes] = await Promise.all([
     safeQuery(
       db
         .from('vnu_subjects')
@@ -129,13 +129,54 @@ export async function GET(request: Request) {
     safeQuery(
       db
         .from('fepn_subjects')
-        .select('id, code, name, description, semester, credits, updated_at')
-        .order('name', { ascending: true })
+        .select('id, code, name, description, semester, credits, icon, created_at, enable_recordings')
+        .order('code', { ascending: true })
+    ),
+    safeQuery(
+      db
+        .from('fepn_materials')
+        .select('id, subject_id, category, file_type, extra_info')
     ),
   ])
 
   const vnuRows = Array.isArray(vnuRes?.data) ? vnuRes.data : []
   const fepnRows = Array.isArray(fepnRes?.data) ? fepnRes.data : []
+  const fepnMats = Array.isArray(fepnMatRes?.data) ? fepnMatRes.data : []
+
+  const fepnStatsBySubject = new Map<
+    string,
+    { slides: number; exercises: number; videos: number; exams: number; recordings: number; total: number }
+  >()
+  for (const m of fepnMats) {
+    const sid = String(m.subject_id || '')
+    if (!sid) continue
+    if (!fepnStatsBySubject.has(sid)) {
+      fepnStatsBySubject.set(sid, { slides: 0, exercises: 0, videos: 0, exams: 0, recordings: 0, total: 0 })
+    }
+    const bucket = fepnStatsBySubject.get(sid)!
+    bucket.total += 1
+    const cat = String(m.category || '').toLowerCase()
+    const isAudio =
+      cat === 'recordings' ||
+      cat === 'recording' ||
+      String(m.file_type || '').toLowerCase() === 'audio' ||
+      String(m.extra_info || '').includes('[AUDIO_RECORDING]')
+    if (isAudio) bucket.recordings += 1
+    else if (cat === 'slides') bucket.slides += 1
+    else if (cat === 'exercises') bucket.exercises += 1
+    else if (cat === 'videos') bucket.videos += 1
+    else if (cat === 'exams') bucket.exams += 1
+  }
+
+  const enrichedPortalCourses = portalCourses.map((c: any) => {
+    if (c.source_table === 'fepn_subjects' && c.source_id) {
+      return {
+        ...c,
+        materialStats: fepnStatsBySubject.get(String(c.source_id)) || null,
+      }
+    }
+    return c
+  })
 
   const unmigratedCourses = [
     ...vnuRows
@@ -179,12 +220,13 @@ export async function GET(request: Request) {
         credits: s.credits || null,
         source_table: 'fepn_subjects',
         source_id: String(s.id),
+        materialStats: fepnStatsBySubject.get(String(s.id)) || null,
         allow_self_enroll: true,
-        updated_at: s.updated_at,
+        updated_at: s.created_at,
       })),
   ]
 
-  const courses = [...portalCourses, ...unmigratedCourses]
+  const courses = [...enrichedPortalCourses, ...unmigratedCourses]
 
   // 4. Load user enrollments & progress
   const enrollmentMap = new Map<string, any>()

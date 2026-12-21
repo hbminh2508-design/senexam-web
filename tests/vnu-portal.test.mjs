@@ -154,3 +154,29 @@ test('VNU Portal: dashboard integrates VNU Portal card with strict access gating
   assert.ok(dash.includes('isVerifiedVnuUser'))
   assert.ok(dash.includes("if (item.key === 'vnu-portal' || item.key === 'dhqghn-dashboard')"))
 })
+
+test('VNU Portal: getPortalEmbedUrl and FEPN category helpers handle Drive, YouTube, PDF, and audio', () => {
+  assert.equal(
+    portalUtils.getPortalEmbedUrl('https://drive.google.com/file/d/1AbC_xyz123/view?usp=sharing'),
+    'https://drive.google.com/file/d/1AbC_xyz123/preview'
+  )
+  assert.equal(
+    portalUtils.getPortalEmbedUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ'),
+    'https://www.youtube.com/embed/dQw4w9WgXcQ?rel=0'
+  )
+  assert.equal(
+    portalUtils.getPortalEmbedUrl('https://youtu.be/dQw4w9WgXcQ'),
+    'https://www.youtube.com/embed/dQw4w9WgXcQ?rel=0'
+  )
+  assert.ok(
+    portalUtils.getPortalEmbedUrl('https://example.com/lecture.pdf', 'pdf').startsWith('https://docs.google.com/viewer?url=')
+  )
+  assert.equal(portalUtils.getPortalEmbedUrl('javascript:alert(1)'), '')
+
+  assert.equal(portalUtils.getFepnCategoryLabel({ category: 'slides' }), 'Slide bài giảng')
+  assert.equal(portalUtils.getFepnCategoryLabel({ category: 'exercises' }), 'Bài tập & Thực hành')
+  assert.equal(portalUtils.getFepnCategoryLabel({ category: 'videos' }), 'Video bài giảng')
+  assert.equal(portalUtils.getFepnCategoryLabel({ category: 'exams' }), 'Đề thi & Đề cương')
+  assert.equal(portalUtils.isPortalAudioMaterial({ extra_info: '[AUDIO_RECORDING] Buoi 1' }), true)
+  assert.equal(portalUtils.getFepnCategoryLabel({ file_type: 'audio' }), 'Ghi âm bài giảng')
+})
