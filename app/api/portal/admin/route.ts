@@ -117,12 +117,13 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: 'Chỉ Admin/Super Admin được phép chạy migration.' }, { status: 403 })
       }
 
-      const [fepnSubRes, fepnMatRes, vnuSubRes, vnuUnitRes, vnuArtRes] = await Promise.all([
+      const [fepnSubRes, fepnMatRes, vnuSubRes, vnuUnitRes, vnuArtRes, vnuTestRes] = await Promise.all([
         db.from('fepn_subjects').select('*').catch(() => ({ data: [] })),
         db.from('fepn_materials').select('*').catch(() => ({ data: [] })),
         db.from('vnu_subjects').select('*').catch(() => ({ data: [] })),
         db.from('vnu_units').select('*').catch(() => ({ data: [] })),
         db.from('vnu_theory_articles').select('id, subject_id, unit_id, title, slug, status, reading_minutes, sort_order').catch(() => ({ data: [] })),
+        db.from('vnu_tests').select('id, subject_id, title, test_type, exam_id, external_url, status, sort_order').catch(() => ({ data: [] })),
       ])
 
       const fepnSubjects = Array.isArray(fepnSubRes?.data) ? fepnSubRes.data : []
@@ -130,6 +131,7 @@ export async function POST(request: Request) {
       const vnuSubjects = Array.isArray(vnuSubRes?.data) ? vnuSubRes.data : []
       const vnuUnits = Array.isArray(vnuUnitRes?.data) ? vnuUnitRes.data : []
       const vnuArticles = Array.isArray(vnuArtRes?.data) ? vnuArtRes.data : []
+      const vnuTests = Array.isArray(vnuTestRes?.data) ? vnuTestRes.data : []
 
       if (action === 'migration_dry_run') {
         const preview = {
@@ -138,6 +140,7 @@ export async function POST(request: Request) {
           vnuSubjectsCount: vnuSubjects.length,
           vnuUnitsCount: vnuUnits.length,
           vnuArticlesCount: vnuArticles.length,
+          vnuTestsCount: vnuTests.length,
           sampleCourses: [
             ...vnuSubjects.slice(0, 5).map((s: any) => ({ source: 'vnu_subjects', id: s.id, code: s.code || s.short_name, title: s.name })),
             ...fepnSubjects.slice(0, 5).map((s: any) => ({ source: 'fepn_subjects', id: s.id, code: s.code, title: s.name })),
@@ -146,26 +149,29 @@ export async function POST(request: Request) {
         return NextResponse.json({ mode: 'dry_run', preview })
       }
 
-      // Execute idempotent upsert into portal_courses, portal_folders, portal_files, portal_modules, portal_module_items
+      // Execute idempotent upsert into portal_courses, portal_modules, portal_module_items, portal_quiz_links, portal_files
       let migratedCourses = 0
       let migratedFiles = 0
       let migratedModules = 0
       let migratedItems = 0
+      let migratedQuizzes = 0
       const errors: string[] = []
 
       for (let i = 0; i < vnuSubjects.length; i++) {
         const s = vnuSubjects[i]
+        const rawSlug = String(s.slug || s.code || s.id).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '')
         const { data: course, error } = await db
           .from('portal_courses')
           .upsert(
             {
               code: s.code || s.short_name || `VNU-${i + 1}`,
+              slug: `vnu-${rawSlug || i + 1}`,
               title: s.name,
-              short_name: s.short_name || s.code || '',
+              short_title: s.short_name || s.code || '',
               description: s.description || '',
+              department: 'ĐHQGHN',
               faculty: 'Đại học Quốc gia Hà Nội',
-              school: 'ĐHQGHN',
-              color: COURSE_COLOR_SWATCHES[i % COURSE_COLOR_SWATCHES.length],
+              color_hex: COURSE_COLOR_SWATCHES[i % COURSE_COLOR_SWATCHES.length],
               status: s.status === 'draft' ? 'draft' : 'published',
               source_table: 'vnu_subjects',
               source_id: String(s.id),
@@ -193,6 +199,7 @@ export async function POST(request: Request) {
                 title: u.title,
                 description: u.description || '',
                 sort_order: u.sort_order || 0,
+                status: 'published',
                 source_table: 'vnu_units',
                 source_id: String(u.id),
               },
@@ -213,8 +220,10 @@ export async function POST(request: Request) {
                     module_id: mod.id,
                     title: a.title,
                     item_type: 'theory',
-                    link_url: s.slug ? `/dhqghn-dashboard/theory/${s.slug}/${a.slug || a.id}` : '/dhqghn-dashboard',
-                    is_published: a.status === 'published',
+                    external_url: s.slug ? `/dhqghn-dashboard/theory/${s.slug}/${a.slug || a.id}` : '/dhqghn-dashboard',
+                    linked_entity_type: 'vnu_theory_articles',
+                    linked_entity_id: String(a.id),
+                    status: a.status === 'published' ? 'published' : 'draft',
                     sort_order: a.sort_order || 0,
                     source_table: 'vnu_theory_articles',
                     source_id: String(a.id),
@@ -225,23 +234,49 @@ export async function POST(request: Request) {
             }
           }
         }
+
+        const tests = vnuTests.filter((t: any) => t.subject_id === s.id)
+        for (const t of tests) {
+          const qt = ['practice', 'quiz', 'midterm', 'final'].includes(String(t.test_type || '').toLowerCase())
+            ? String(t.test_type).toLowerCase()
+            : 'practice'
+          const { error: qErr } = await db
+            .from('portal_quiz_links')
+            .upsert(
+              {
+                course_id: course.id,
+                exam_id: t.exam_id || null,
+                title: t.title,
+                quiz_type: qt,
+                external_url: sanitizePortalUrl(t.external_url) || (s.slug ? `/dhqghn-dashboard/test/${s.slug}` : '/dhqghn-dashboard'),
+                sort_order: t.sort_order || 0,
+                status: t.status === 'published' ? 'published' : 'draft',
+                source_table: 'vnu_tests',
+                source_id: String(t.id),
+              },
+              { onConflict: 'source_table,source_id' }
+            )
+          if (!qErr) migratedQuizzes += 1
+        }
       }
 
       for (let i = 0; i < fepnSubjects.length; i++) {
         const s = fepnSubjects[i]
+        const rawSlug = String(s.code || s.id).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '')
         const { data: course, error } = await db
           .from('portal_courses')
           .upsert(
             {
               code: s.code || `FEPN-${i + 1}`,
+              slug: `fepn-${rawSlug || i + 1}`,
               title: s.name,
-              short_name: s.code || '',
+              short_title: s.code || '',
               description: s.description || '',
+              department: 'UET — ĐHQGHN',
               faculty: 'Khoa Vật lý kỹ thuật & Công nghệ Nano',
-              school: 'UET — ĐHQGHN',
-              academic_year: s.semester ? String(s.semester) : '',
-              credits: s.credits || null,
-              color: COURSE_COLOR_SWATCHES[(i + 2) % COURSE_COLOR_SWATCHES.length],
+              academic_year: s.semester ? String(s.semester) : '2025-2026',
+              credits: Number(s.credits || 3),
+              color_hex: COURSE_COLOR_SWATCHES[(i + 2) % COURSE_COLOR_SWATCHES.length],
               status: 'published',
               source_table: 'fepn_subjects',
               source_id: String(s.id),
@@ -266,11 +301,11 @@ export async function POST(request: Request) {
             .upsert(
               {
                 course_id: course.id,
-                title: m.title,
-                file_type: String(m.type || 'Tài liệu'),
-                url: sanitizePortalUrl(m.url) || '/fepn-dashboard',
-                uploaded_by_name: 'Kho học liệu FEPN',
-                is_published: true,
+                name: m.title,
+                file_type: String(m.type || 'pdf'),
+                external_url: sanitizePortalUrl(m.url) || '/fepn-dashboard',
+                uploader_name: 'Kho học liệu FEPN',
+                is_hidden: false,
                 source_table: 'fepn_materials',
                 source_id: String(m.id),
               },
@@ -284,6 +319,7 @@ export async function POST(request: Request) {
         migratedCourses,
         migratedModules,
         migratedItems,
+        migratedQuizzes,
         migratedFiles,
         errorCount: errors.length,
       })
@@ -293,6 +329,7 @@ export async function POST(request: Request) {
         migratedCourses,
         migratedModules,
         migratedItems,
+        migratedQuizzes,
         migratedFiles,
         errors,
       })

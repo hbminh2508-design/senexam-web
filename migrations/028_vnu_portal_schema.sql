@@ -21,7 +21,7 @@ AS $$
     SELECT 1
     FROM public.profiles p
     WHERE p.id = auth.uid()
-      AND LOWER(COALESCE(p.role, '')) IN ('admin', 'collab')
+      AND LOWER(COALESCE(p.role, '')) IN ('admin', 'super_admin', 'collab')
   );
 $$;
 
@@ -62,7 +62,7 @@ AS $$
     SELECT 1
     FROM public.profiles p
     WHERE p.id = auth.uid()
-      AND LOWER(COALESCE(p.role, '')) IN ('admin', 'collab')
+      AND LOWER(COALESCE(p.role, '')) IN ('admin', 'super_admin', 'collab')
   ) OR EXISTS (
     SELECT 1
     FROM public.portal_admin_roles r
@@ -131,11 +131,16 @@ CREATE TABLE IF NOT EXISTS public.portal_modules (
   status TEXT NOT NULL DEFAULT 'published' CHECK (status IN ('draft', 'published', 'hidden')),
   unlock_at TIMESTAMPTZ,
   prerequisite_module_id UUID REFERENCES public.portal_modules(id) ON DELETE SET NULL,
+  source_table TEXT,
+  source_id TEXT,
   deleted_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_portal_modules_course ON public.portal_modules(course_id, sort_order) WHERE deleted_at IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_portal_modules_source_unique
+  ON public.portal_modules(source_table, source_id)
+  WHERE source_table IS NOT NULL AND source_id IS NOT NULL;
 
 -- 6. MỤC NỘI DUNG TRONG CHƯƠNG (portal_module_items)
 CREATE TABLE IF NOT EXISTS public.portal_module_items (
@@ -155,11 +160,16 @@ CREATE TABLE IF NOT EXISTS public.portal_module_items (
   sort_order INT NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'published' CHECK (status IN ('draft', 'published', 'hidden')),
   is_new BOOLEAN NOT NULL DEFAULT false,
+  source_table TEXT,
+  source_id TEXT,
   deleted_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_portal_module_items_module ON public.portal_module_items(module_id, sort_order) WHERE deleted_at IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_portal_module_items_source_unique
+  ON public.portal_module_items(source_table, source_id)
+  WHERE source_table IS NOT NULL AND source_id IS NOT NULL;
 
 -- 7. THÔNG BÁO (portal_announcements)
 CREATE TABLE IF NOT EXISTS public.portal_announcements (
@@ -257,8 +267,14 @@ CREATE TABLE IF NOT EXISTS public.portal_quiz_links (
   max_score NUMERIC(6,2) NOT NULL DEFAULT 10,
   sort_order INT NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'published' CHECK (status IN ('draft', 'published', 'hidden')),
+  source_table TEXT,
+  source_id TEXT,
+  external_url TEXT NOT NULL DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_portal_quiz_links_source_unique
+  ON public.portal_quiz_links(source_table, source_id)
+  WHERE source_table IS NOT NULL AND source_id IS NOT NULL;
 
 -- 12. THẢO LUẬN (portal_discussions)
 CREATE TABLE IF NOT EXISTS public.portal_discussions (
@@ -397,3 +413,17 @@ DROP POLICY IF EXISTS portal_migration_logs_admin ON public.portal_migration_log
 CREATE POLICY portal_migration_logs_admin ON public.portal_migration_logs
   FOR ALL USING (public.is_portal_admin('admin'))
   WITH CHECK (public.is_portal_admin('admin'));
+
+-- =========================================================================
+-- SEED: GRANT ALL EXISTING SENEXAM ADMINS ACCESS TO VNU PORTAL
+-- =========================================================================
+INSERT INTO public.portal_admin_roles (user_id, role)
+SELECT
+  p.id,
+  CASE
+    WHEN LOWER(COALESCE(p.role, '')) IN ('admin', 'super_admin') THEN 'super_admin'
+    ELSE 'admin'
+  END
+FROM public.profiles p
+WHERE LOWER(COALESCE(p.role, '')) IN ('admin', 'super_admin', 'collab')
+ON CONFLICT (user_id) DO NOTHING;

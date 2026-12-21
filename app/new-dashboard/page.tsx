@@ -724,7 +724,11 @@ function NewDashboardContent() {
 
   const filteredActions = useMemo(() => {
     // Ẩn nút Admin & Teacher & Legacy Dashboard nếu user không có quyền
-    const isAdmin = userRole === 'admin' || userRole === 'collab' || userEmail === 'hoangbinhminh2508@gmail.com'
+    const isAdmin =
+      userRole === 'admin' ||
+      userRole === 'super_admin' ||
+      userRole === 'collab' ||
+      userEmail === 'hoangbinhminh2508@gmail.com'
     const isVnuPortalEligible = isVerifiedVnuUser(
       { email: userEmail, email_confirmed_at: userEmailConfirmed ? 'verified' : null },
       userRole

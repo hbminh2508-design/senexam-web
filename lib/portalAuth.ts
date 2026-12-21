@@ -47,7 +47,7 @@ export async function getPortalActor(request: Request): Promise<PortalActor | nu
   const assignedPortalRole = String(portalRoleRow?.role || '').toLowerCase().trim()
 
   let portalRole: PortalAdminRole = 'student'
-  if (profileRole === 'admin') {
+  if (profileRole === 'admin' || profileRole === 'super_admin') {
     portalRole = 'super_admin'
   } else if (profileRole === 'collab') {
     portalRole = 'admin'
