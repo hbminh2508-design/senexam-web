@@ -56,6 +56,7 @@ import { getPlanTierName, getTotalSenaiDailyLimit } from '@/lib/vipMembership'
 import { getEffectiveSenaiTier, SENAI_TIER_LABEL, SENAI_TIER_DAILY_LIMIT } from '@/lib/senaiTiers'
 import ExamVersionButton from '@/app/components/ExamVersionButton'
 import { APP_VERSION } from '@/lib/version'
+import { isVerifiedVnuUser } from '@/lib/portalUtils'
 
 const SecurePasswordChangeCard = dynamic(
   () => import('@/app/components/SecurePasswordChangeCard'),
@@ -126,6 +127,18 @@ type QuickAction = {
 }
 
 const QUICK_ACTIONS: QuickAction[] = [
+  {
+    key: 'vnu-portal',
+    title: 'VNU Portal',
+    subtitle: 'VNU Learning Portal',
+    description: 'Không gian học tập, tài liệu, bài kiểm tra và tiện ích dành cho sinh viên Đại học Quốc gia Hà Nội.',
+    href: '/portal',
+    tone: 'from-[#14532D] via-[#166534] to-[#15803D]',
+    badge: 'ĐHQGHN',
+    ctaLabel: 'Truy cập',
+    icon: GraduationCap,
+    category: 'study',
+  },
   {
     key: 'dhqghn-dashboard',
     title: 'Tài liệu ĐHQGHN',
@@ -426,6 +439,8 @@ function NewDashboardContent() {
   const [senaiQuotaLimit, setSenaiQuotaLimit] = useState<number>(10)
   const [dashboardStudioEnabled, setDashboardStudioEnabled] = useState<boolean>(true)
   const [vnuStats, setVnuStats] = useState<{ publishedCount: number; progressPercent: number | null } | null>(null)
+  const [userEmailConfirmed, setUserEmailConfirmed] = useState<boolean>(false)
+  const [portalStats, setPortalStats] = useState<{ courseCount: number; progressPercent: number | null } | null>(null)
 
   // Google link state
   const [linkedGoogle, setLinkedGoogle] = useState(false)
@@ -504,22 +519,12 @@ function NewDashboardContent() {
           return
         }
 
-        // Nếu là sinh viên / cán bộ VNU, tự động chuyển về FEPN Dashboard
-        if (user.email?.toLowerCase().endsWith('@vnu.edu.vn')) {
-          if (typeof window !== 'undefined') {
-            if (window.location.hostname === 'localhost') {
-              router.replace('/fepn-dashboard')
-            } else {
-              window.location.href = 'https://tsv.fepn.senexam.me/fepn-dashboard'
-            }
-            return
-          }
-        }
-
         const accessToken = activeSession?.access_token
+        const emailConfirmed = Boolean(user.email_confirmed_at || (user as any).confirmed_at)
 
         if (!disposed) {
           setUserEmail(user.email || '')
+          setUserEmailConfirmed(emailConfirmed)
           setUserId(user.id)
           const isGoogle = user.app_metadata?.provider === 'google' || user.identities?.some((id) => id.provider === 'google')
           setLinkedGoogle(!!isGoogle)
@@ -587,6 +592,26 @@ function NewDashboardContent() {
                 ? Math.round(pubList.reduce((acc: number, s: any) => acc + (Number(s.progressPercent) || 0), 0) / pubList.length)
                 : null
             setVnuStats({ publishedCount: pubList.length, progressPercent: avgProg })
+          }
+
+          if (isVerifiedVnuUser(user, role)) {
+            fetch('/api/portal/overview', {
+              headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+              cache: 'no-store',
+            })
+              .then((r) => (r.ok ? r.json() : null))
+              .then((pData) => {
+                if (!disposed && pData?.stats) {
+                  setPortalStats({
+                    courseCount: Number(pData.stats.courseCount || 0),
+                    progressPercent:
+                      typeof pData.stats.overallProgress === 'number'
+                        ? pData.stats.overallProgress
+                        : null,
+                  })
+                }
+              })
+              .catch(() => {})
           }
 
           // Mở giao diện ngay lập tức khi đã có profile
@@ -700,8 +725,15 @@ function NewDashboardContent() {
   const filteredActions = useMemo(() => {
     // Ẩn nút Admin & Teacher & Legacy Dashboard nếu user không có quyền
     const isAdmin = userRole === 'admin' || userRole === 'collab' || userEmail === 'hoangbinhminh2508@gmail.com'
+    const isVnuPortalEligible = isVerifiedVnuUser(
+      { email: userEmail, email_confirmed_at: userEmailConfirmed ? 'verified' : null },
+      userRole
+    )
     const isStudioSunset = Date.now() >= 1797267600000 // 2026-12-15T00:00:00+07:00
     const allowedActions = QUICK_ACTIONS.filter((item) => {
+      if (item.key === 'vnu-portal') {
+        return isVnuPortalEligible
+      }
       // Sau ngày 15/12/2026, nút SenAI Studio tự động biến mất và chuyển hoàn toàn sang Sen Chat
       if (item.key === 'senai' && isStudioSunset) {
         return false
@@ -721,7 +753,7 @@ function NewDashboardContent() {
       const hay = `${item.title} ${item.description}`.toLowerCase()
       return hay.includes(normalized)
     })
-  }, [deferredQuery, userRole, userEmail])
+  }, [deferredQuery, userRole, userEmail, userEmailConfirmed])
 
   const displayActions = filteredActions
 
@@ -1886,6 +1918,18 @@ function NewDashboardContent() {
                             <p className="mt-1 text-xs leading-relaxed text-[#4B5563] dark:text-slate-300 font-medium" style={{ fontFamily: 'var(--font-newdash-body)' }}>
                               {item.description}
                             </p>
+                            {item.key === 'vnu-portal' && portalStats && (
+                              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+                                <span className="rounded-full bg-[#DCFCE7] text-[#14532D] px-2 py-0.5 border border-[#86EFAC]">
+                                  {portalStats.courseCount} môn học
+                                </span>
+                                {portalStats.progressPercent !== null && (
+                                  <span className="rounded-full bg-[#F4F7F5] text-[#166534] px-2 py-0.5 border border-[#E2E8E4]">
+                                    Tiến độ: {portalStats.progressPercent}%
+                                  </span>
+                                )}
+                              </div>
+                            )}
                             {item.key === 'dhqghn-dashboard' && vnuStats && (
                               <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
                                 <span className="rounded-full bg-blue-500/10 text-blue-700 dark:text-blue-300 px-2 py-0.5 border border-blue-500/20">
