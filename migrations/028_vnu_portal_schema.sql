@@ -102,6 +102,8 @@ CREATE TABLE IF NOT EXISTS public.portal_courses (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE public.portal_courses ADD COLUMN IF NOT EXISTS source_table TEXT;
+ALTER TABLE public.portal_courses ADD COLUMN IF NOT EXISTS source_id TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_portal_courses_source_unique
   ON public.portal_courses(source_table, source_id)
   WHERE source_table IS NOT NULL AND source_id IS NOT NULL;
@@ -138,6 +140,8 @@ CREATE TABLE IF NOT EXISTS public.portal_modules (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_portal_modules_course ON public.portal_modules(course_id, sort_order) WHERE deleted_at IS NULL;
+ALTER TABLE public.portal_modules ADD COLUMN IF NOT EXISTS source_table TEXT;
+ALTER TABLE public.portal_modules ADD COLUMN IF NOT EXISTS source_id TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_portal_modules_source_unique
   ON public.portal_modules(source_table, source_id)
   WHERE source_table IS NOT NULL AND source_id IS NOT NULL;
@@ -167,6 +171,8 @@ CREATE TABLE IF NOT EXISTS public.portal_module_items (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_portal_module_items_module ON public.portal_module_items(module_id, sort_order) WHERE deleted_at IS NULL;
+ALTER TABLE public.portal_module_items ADD COLUMN IF NOT EXISTS source_table TEXT;
+ALTER TABLE public.portal_module_items ADD COLUMN IF NOT EXISTS source_id TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_portal_module_items_source_unique
   ON public.portal_module_items(source_table, source_id)
   WHERE source_table IS NOT NULL AND source_id IS NOT NULL;
@@ -237,6 +243,8 @@ CREATE TABLE IF NOT EXISTS public.portal_files (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE public.portal_files ADD COLUMN IF NOT EXISTS source_table TEXT;
+ALTER TABLE public.portal_files ADD COLUMN IF NOT EXISTS source_id TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_portal_files_source_unique
   ON public.portal_files(source_table, source_id)
   WHERE source_table IS NOT NULL AND source_id IS NOT NULL;
@@ -272,6 +280,9 @@ CREATE TABLE IF NOT EXISTS public.portal_quiz_links (
   external_url TEXT NOT NULL DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE public.portal_quiz_links ADD COLUMN IF NOT EXISTS source_table TEXT;
+ALTER TABLE public.portal_quiz_links ADD COLUMN IF NOT EXISTS source_id TEXT;
+ALTER TABLE public.portal_quiz_links ADD COLUMN IF NOT EXISTS external_url TEXT NOT NULL DEFAULT '';
 CREATE UNIQUE INDEX IF NOT EXISTS idx_portal_quiz_links_source_unique
   ON public.portal_quiz_links(source_table, source_id)
   WHERE source_table IS NOT NULL AND source_id IS NOT NULL;
