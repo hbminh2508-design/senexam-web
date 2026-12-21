@@ -9,6 +9,14 @@ import {
 
 export const dynamic = 'force-dynamic'
 
+async function safeQuery<T = any>(builder: PromiseLike<T>): Promise<any> {
+  try {
+    return await builder
+  } catch (err: any) {
+    return { data: [], error: err }
+  }
+}
+
 function isMissingTable(error: any): boolean {
   if (!error) return false
   const msg = String(error.message || error.details || '').toLowerCase()
@@ -35,17 +43,17 @@ export async function GET(request: Request) {
     announcementsRes,
     eventsRes,
   ] = await Promise.all([
-    db.from('portal_courses').select('*').is('deleted_at', null).order('sort_order', { ascending: true }).catch(() => ({ data: [], error: { code: '42P01' } })),
-    db.from('portal_semesters').select('*').is('deleted_at', null).order('sort_order', { ascending: true }).catch(() => ({ data: [] })),
-    db.from('portal_migration_logs').select('*').order('created_at', { ascending: false }).limit(50).catch(() => ({ data: [] })),
-    db.from('portal_feature_settings').select('*').catch(() => ({ data: [] })),
-    db.from('exams').select('id, title, time_limit, status').order('created_at', { ascending: false }).limit(100).catch(() => ({ data: [] })),
-    db.from('fepn_subjects').select('id, code, name, semester, credits').order('name', { ascending: true }).catch(() => ({ data: [] })),
-    db.from('fepn_materials').select('id, subject_id, title, type').limit(500).catch(() => ({ data: [] })),
-    db.from('vnu_subjects').select('id, code, name, short_name, slug, status').order('sort_order', { ascending: true }).catch(() => ({ data: [] })),
-    db.from('portal_admin_roles').select('id, user_id, role, notes, created_at, profiles(full_name)').order('created_at', { ascending: false }).catch(() => ({ data: [] })),
-    db.from('portal_announcements').select('*').is('deleted_at', null).order('created_at', { ascending: false }).limit(50).catch(() => ({ data: [] })),
-    db.from('portal_events').select('*').is('deleted_at', null).order('start_at', { ascending: false }).limit(50).catch(() => ({ data: [] })),
+    safeQuery(db.from('portal_courses').select('*').is('deleted_at', null).order('sort_order', { ascending: true })),
+    safeQuery(db.from('portal_semesters').select('*').order('term_number', { ascending: true })),
+    safeQuery(db.from('portal_migration_logs').select('*').order('created_at', { ascending: false }).limit(50)),
+    safeQuery(db.from('portal_feature_settings').select('*')),
+    safeQuery(db.from('exams').select('id, title, time_limit, status').order('created_at', { ascending: false }).limit(100)),
+    safeQuery(db.from('fepn_subjects').select('id, code, name, semester, credits').order('name', { ascending: true })),
+    safeQuery(db.from('fepn_materials').select('id, subject_id, title, type').limit(500)),
+    safeQuery(db.from('vnu_subjects').select('id, code, name, short_name, slug, status').order('sort_order', { ascending: true })),
+    safeQuery(db.from('portal_admin_roles').select('user_id, role, created_at, profiles(full_name)').order('created_at', { ascending: false })),
+    safeQuery(db.from('portal_announcements').select('*').is('deleted_at', null).order('created_at', { ascending: false }).limit(50)),
+    safeQuery(db.from('portal_events').select('*').order('starts_at', { ascending: false }).limit(50)),
   ])
 
   const schemaReady = !isMissingTable(coursesRes?.error)
@@ -118,12 +126,12 @@ export async function POST(request: Request) {
       }
 
       const [fepnSubRes, fepnMatRes, vnuSubRes, vnuUnitRes, vnuArtRes, vnuTestRes] = await Promise.all([
-        db.from('fepn_subjects').select('*').catch(() => ({ data: [] })),
-        db.from('fepn_materials').select('*').catch(() => ({ data: [] })),
-        db.from('vnu_subjects').select('*').catch(() => ({ data: [] })),
-        db.from('vnu_units').select('*').catch(() => ({ data: [] })),
-        db.from('vnu_theory_articles').select('id, subject_id, unit_id, title, slug, status, reading_minutes, sort_order').catch(() => ({ data: [] })),
-        db.from('vnu_tests').select('id, subject_id, title, test_type, exam_id, external_url, status, sort_order').catch(() => ({ data: [] })),
+        safeQuery(db.from('fepn_subjects').select('*')),
+        safeQuery(db.from('fepn_materials').select('*')),
+        safeQuery(db.from('vnu_subjects').select('*')),
+        safeQuery(db.from('vnu_units').select('*')),
+        safeQuery(db.from('vnu_theory_articles').select('id, subject_id, unit_id, title, slug, status, reading_minutes, sort_order')),
+        safeQuery(db.from('vnu_tests').select('id, subject_id, title, test_type, exam_id, external_url, status, sort_order')),
       ])
 
       const fepnSubjects = Array.isArray(fepnSubRes?.data) ? fepnSubRes.data : []

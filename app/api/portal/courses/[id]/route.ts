@@ -4,6 +4,14 @@ import { requirePortalAccess } from '@/lib/portalAuth'
 
 export const dynamic = 'force-dynamic'
 
+async function safeQuery<T = any>(builder: PromiseLike<T>): Promise<any> {
+  try {
+    return await builder
+  } catch (err: any) {
+    return { data: [], error: err }
+  }
+}
+
 export async function GET(
   request: Request,
   context: { params: Promise<{ id: string }> }
@@ -33,9 +41,9 @@ export async function GET(
     if (!subj) return NextResponse.json({ error: 'Không tìm thấy môn học.' }, { status: 404 })
 
     const [unitsRes, articlesRes, testsRes] = await Promise.all([
-      db.from('vnu_units').select('id, title, unit_type, sort_order, description').eq('subject_id', rawId).order('sort_order', { ascending: true }).catch(() => ({ data: [] })),
-      db.from('vnu_theory_articles').select('id, unit_id, title, slug, status, reading_minutes').eq('subject_id', rawId).order('sort_order', { ascending: true }).catch(() => ({ data: [] })),
-      db.from('vnu_tests').select('id, title, test_type, question_count, duration_minutes, exam_id, external_url, status').eq('subject_id', rawId).order('sort_order', { ascending: true }).catch(() => ({ data: [] })),
+      safeQuery(db.from('vnu_units').select('id, title, unit_type, sort_order, description').eq('subject_id', rawId).order('sort_order', { ascending: true })),
+      safeQuery(db.from('vnu_theory_articles').select('id, unit_id, title, slug, status, reading_minutes').eq('subject_id', rawId).order('sort_order', { ascending: true })),
+      safeQuery(db.from('vnu_tests').select('id, title, test_type, question_count, duration_minutes, exam_id, external_url, status').eq('subject_id', rawId).order('sort_order', { ascending: true })),
     ])
 
     const units = Array.isArray(unitsRes?.data) ? unitsRes.data : []
@@ -119,12 +127,13 @@ export async function GET(
 
     if (!subj) return NextResponse.json({ error: 'Không tìm thấy môn học.' }, { status: 404 })
 
-    const { data: materials } = await db
-      .from('fepn_materials')
-      .select('id, title, type, url, description, created_at')
-      .eq('subject_id', rawId)
-      .order('created_at', { ascending: false })
-      .catch(() => ({ data: [] }))
+    const { data: materials } = await safeQuery(
+      db
+        .from('fepn_materials')
+        .select('id, title, type, url, description, created_at')
+        .eq('subject_id', rawId)
+        .order('created_at', { ascending: false })
+    )
 
     const grouped = new Map<string, any[]>()
     for (const m of materials || []) {

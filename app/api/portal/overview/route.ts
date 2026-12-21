@@ -10,6 +10,14 @@ import {
 
 export const dynamic = 'force-dynamic'
 
+async function safeQuery<T = any>(builder: PromiseLike<T>): Promise<any> {
+  try {
+    return await builder
+  } catch (err: any) {
+    return { data: [], error: err }
+  }
+}
+
 function isMissingTableError(error: any): boolean {
   if (!error) return false
   const msg = String(error.message || error.details || '').toLowerCase()
@@ -113,16 +121,18 @@ export async function GET(request: Request) {
 
   if (dataSource === 'legacy_fallback') {
     const [vnuRes, fepnRes] = await Promise.all([
-      db
-        .from('vnu_subjects')
-        .select('id, code, name, short_name, description, slug, status, updated_at')
-        .order('sort_order', { ascending: true })
-        .catch(() => ({ data: [] })),
-      db
-        .from('fepn_subjects')
-        .select('id, code, name, description, semester, credits, updated_at')
-        .order('name', { ascending: true })
-        .catch(() => ({ data: [] })),
+      safeQuery(
+        db
+          .from('vnu_subjects')
+          .select('id, code, name, short_name, description, slug, status, updated_at')
+          .order('sort_order', { ascending: true })
+      ),
+      safeQuery(
+        db
+          .from('fepn_subjects')
+          .select('id, code, name, description, semester, credits, updated_at')
+          .order('name', { ascending: true })
+      ),
     ])
 
     const vnuRows = Array.isArray(vnuRes?.data) ? vnuRes.data : []

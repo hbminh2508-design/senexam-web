@@ -80,6 +80,7 @@ export default function PortalAccessGuard({ children }: PortalAccessGuardProps) 
 
   if (error || !payload) {
     const isUnauth = error?.status === 401
+    const isServerErr = (error?.status || 0) >= 500
     return (
       <div className="min-h-screen bg-[#F4F7F5] flex items-center justify-center p-4">
         <div className="w-full max-w-md rounded-xl border border-[#E2E8E4] bg-white p-6 text-center shadow-sm">
@@ -87,7 +88,11 @@ export default function PortalAccessGuard({ children }: PortalAccessGuardProps) 
             <ShieldAlert className="h-6 w-6" />
           </div>
           <h1 className="text-lg font-bold text-[#1F2937]">
-            {isUnauth ? 'Yêu cầu đăng nhập' : 'Không đủ điều kiện truy cập'}
+            {isUnauth
+              ? 'Yêu cầu đăng nhập'
+              : isServerErr
+              ? 'Lỗi hệ thống VNU Portal'
+              : 'Không đủ điều kiện truy cập'}
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-[#64748B]">
             {error?.message}
