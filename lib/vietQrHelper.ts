@@ -41,7 +41,7 @@ export const VIETNAM_BANKS: BankInfo[] = [
  * Phân giải tên hoặc mã ngân hàng thành mã BIN số VietQR
  */
 export function resolveBankBin(input?: string): string {
-  if (!input) return '970427' // Mặc định VietABank
+  if (!input) return '970422' // Mặc định MB Bank (PayOS)
 
   const trimmed = input.trim()
   if (/^\d{6}$/.test(trimmed)) {
@@ -58,13 +58,12 @@ export function resolveBankBin(input?: string): string {
       normalized.includes(b.shortName.toUpperCase().replace(/\s+/g, ''))
   )
 
-  return found ? found.bin : '970427'
+  return found ? found.bin : '970422'
 }
 
 /**
  * Lấy cấu hình tài khoản nộp quỹ lớp
- * Mặc định: VAB - 00222085 (TRAN DUY KHUONG)
- * Người dùng có toàn quyền chọn ngân hàng khác khi tạo quỹ
+ * Mặc định: MB Bank (PayOS) - 925082007 (HOANG BINH MINH)
  */
 export function getNopQuyBankConfig(fund?: {
   bankName?: string
@@ -74,20 +73,20 @@ export function getNopQuyBankConfig(fund?: {
   const accountNo =
     fund?.bankAccount?.trim() ||
     process.env.NOPQUYLOP_ACCOUNT_NO?.trim() ||
-    '00222085'
+    '925082007'
 
   const accountName =
     fund?.accountName?.trim() ||
     process.env.NOPQUYLOP_ACCOUNT_NAME?.trim() ||
-    'TRAN DUY KHUONG'
+    'HOANG BINH MINH'
 
   const rawBank =
     fund?.bankName?.trim() ||
     process.env.NOPQUYLOP_BANK_NAME?.trim() ||
-    'VietABank'
+    'MBBank'
 
   const bankBin = resolveBankBin(
-    fund?.bankName || process.env.NOPQUYLOP_BANK_BIN || process.env.NOPQUYLOP_BANK_NAME || '970427'
+    fund?.bankName || process.env.NOPQUYLOP_BANK_BIN || process.env.NOPQUYLOP_BANK_NAME || '970422'
   )
 
   return {

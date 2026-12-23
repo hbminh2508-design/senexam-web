@@ -70,8 +70,16 @@ test('NopQuyLop: hero stats banner removed and FileText imported to prevent Mở
   assert.ok(!pageSrc.includes('Số Đợt Thu Quỹ'), 'Old hero stats grid should be removed')
 })
 
-test('Payment migration: SePay webhook is decommissioned (410) and PayOS webhook exists', () => {
+test('Payment migration: SePay & legacy bill-proof verification are decommissioned (410) and PayOS is active', () => {
   const sepaySrc = fs.readFileSync(path.join(ROOT, 'app/api/vip/sepay-webhook/route.ts'), 'utf8')
   assert.ok(sepaySrc.includes('410'))
+  const proofSrc = fs.readFileSync(path.join(ROOT, 'app/api/nopquylop/funds/[id]/verify-proof/route.ts'), 'utf8')
+  assert.ok(proofSrc.includes('410'))
   assert.ok(fs.existsSync(path.join(ROOT, 'app/api/payment/payos-webhook/route.ts')))
+
+  const homeSrc = fs.readFileSync(path.join(ROOT, 'app/nopquylop/page.tsx'), 'utf8')
+  assert.ok(homeSrc.includes('9250 8200 7'))
+  assert.ok(homeSrc.includes('HOANG BINH MINH'))
+  assert.ok(!homeSrc.includes('TRAN DUY KHUONG'))
+  assert.ok(!homeSrc.includes('00222085'))
 })

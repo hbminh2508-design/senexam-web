@@ -132,9 +132,9 @@ function readLocalFunds(): ClassFund[] {
           className: 'ME2',
           amountPerPerson: 100000,
           dueDate: new Date(Date.now() - 9 * 24 * 60 * 60 * 1000).toISOString().split('T')[0], // Đặt quá hạn > 7 ngày để test tính năng cảnh báo đỏ
-          bankName: 'VietABank',
-          bankAccount: '00222085',
-          accountName: 'TRAN DUY KHUONG',
+          bankName: 'MBBank',
+          bankAccount: '925082007',
+          accountName: 'HOANG BINH MINH',
           description: 'Thu tiền quỹ phục vụ photo tài liệu, sinh hoạt ngoại khóa và quỹ thực hành xưởng ME2.',
           adminPasscode: 'me2@2026',
           students: [

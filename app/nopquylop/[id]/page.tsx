@@ -2563,168 +2563,82 @@ export default function FundDetailPage({ params }: { params: Promise<{ id: strin
                       </div>
                     </div>
 
-                    {/* KHU VỰC GỬI ẢNH MINH CHỨNG CHUYỂN TIỀN (HỖ TRỢ KÉO THẢ & CHỌN FILE) */}
-                    <div
-                      onDragOver={handleProofDragOver}
-                      onDragLeave={handleProofDragLeave}
-                      onDrop={handleProofDrop}
-                      className={`rounded-2xl border-2 border-dashed transition-all p-4 space-y-3 ${
-                        isDraggingProof
-                          ? 'border-indigo-500 bg-indigo-100/70 dark:bg-indigo-900/60 ring-2 ring-indigo-400 ring-offset-2 scale-[1.01]'
-                          : 'border-indigo-200 dark:border-indigo-900/80 bg-indigo-50/40 dark:bg-indigo-950/30'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between text-indigo-700 dark:text-indigo-300 font-black text-sm">
-                        <div className="flex items-center gap-2">
-                          <UploadCloud className={`h-4 w-4 ${isDraggingProof ? 'animate-bounce text-indigo-600' : 'text-indigo-600'}`} />
-                          <span>Nộp ảnh minh chứng</span>
+                    {/* XÁC MINH THANH TOÁN TỰ ĐỘNG QUA PAYOS */}
+                    <div className="rounded-2xl border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/60 dark:bg-emerald-950/30 p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-300 font-black text-sm">
+                          <ShieldCheck className="h-4 w-4 text-emerald-600 shrink-0" />
+                          <span>Xác minh tự động qua PayOS</span>
                         </div>
-                        {isDraggingProof && (
-                          <span className="text-xs text-indigo-600 dark:text-indigo-300 font-bold animate-pulse">
-                            Thả ảnh vào đây!
-                          </span>
-                        )}
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-600/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+                          Tự động 24/7
+                        </span>
                       </div>
 
-                      {proofImagePreview ? (
-                        <div className="relative rounded-2xl overflow-hidden border border-black/10 bg-black flex items-center justify-center p-1">
-                          <img
-                            src={proofImagePreview}
-                            alt="Biên lai chuyển khoản"
-                            className="max-h-60 object-contain rounded-xl"
-                          />
-                          <div className="absolute top-2 right-2 flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => proofFileInputRef.current?.click()}
-                              className="px-3 py-1.5 rounded-xl bg-black/80 hover:bg-black text-white text-[11px] font-bold transition shadow-md"
-                            >
-                              Đổi ảnh
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setProofImagePreview(null)
-                                setProofVerifyError('')
-                              }}
-                              className="px-2.5 py-1.5 rounded-xl bg-rose-600/80 hover:bg-rose-600 text-white text-[11px] font-bold transition shadow-md"
-                            >
-                              ✕
-                            </button>
-                          </div>
-                          <input
-                            ref={proofFileInputRef}
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={handleProofImageChange}
-                          />
-                        </div>
-                      ) : (
-                        <label
-                          className={`flex flex-col items-center justify-center gap-2 p-5 rounded-2xl border border-dashed cursor-pointer transition ${
-                            isDraggingProof
-                              ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/40 shadow-inner'
-                              : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-750'
-                          }`}
-                        >
-                          <div className={`h-11 w-11 rounded-2xl flex items-center justify-center transition-transform ${
-                            isDraggingProof
-                              ? 'bg-indigo-600 text-white scale-110 shadow-md shadow-indigo-500/30'
-                              : 'bg-indigo-500/10 text-indigo-600'
-                          }`}>
-                            <ImageIcon className="h-5 w-5" />
-                          </div>
-                          <div className="text-center">
-                            <span className="text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline">
-                              {isDraggingProof ? 'Thả ảnh biên lai ngay tại đây' : 'Kéo thả ảnh biên lai vào khung'}
-                            </span>
-                            <span className="text-xs text-slate-500 dark:text-slate-400 font-medium"> hoặc bấm để chọn tệp</span>
-                            <p className="text-[10px] text-slate-400 mt-1">Hỗ trợ JPG, PNG, WebP (Ảnh màn hình ngân hàng rõ nét)</p>
-                          </div>
-                          <input
-                            ref={proofFileInputRef}
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={handleProofImageChange}
-                          />
-                        </label>
-                      )}
+                      <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                        Sau khi quét mã QR hoặc chuyển khoản đúng số tiền & nội dung bên trên, <strong>PayOS</strong> sẽ tự động xác nhận và gạch nợ ngay lập tức — <strong>không cần chụp ảnh bill</strong>.
+                      </p>
 
                       {proofVerifyError && (
-                        <div className="p-3.5 rounded-2xl bg-rose-50 dark:bg-rose-950/70 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-200 text-xs font-bold flex items-start gap-2 animate-in shake">
+                        <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/70 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-200 text-xs font-bold flex items-start gap-2">
                           <AlertCircle className="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
-                          <div className="leading-relaxed whitespace-pre-line">{proofVerifyError}</div>
+                          <span>{proofVerifyError}</span>
                         </div>
                       )}
 
-                      {/* TRẠNG THÁI HÀNG CHỜ XÁC MINH (KHI HỆ THỐNG > 15 LƯỢT / PHÚT HOẶC QUÁ TẢI) */}
-                      {isQueued && (
-                        <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/70 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-100 text-xs space-y-2.5 animate-in fade-in">
-                          <div className="flex items-center justify-between">
-                            <span className="font-black flex items-center gap-1.5 text-amber-700 dark:text-amber-300">
-                              <Clock className="h-4 w-4 animate-spin text-amber-600" />
-                              ĐÃ LƯU VÀO HÀNG CHỜ — ĐANG DUYỆT (#{queuePosition})
-                            </span>
-                            <span className="px-2 py-0.5 rounded-full bg-amber-200 dark:bg-amber-900 text-amber-900 dark:text-amber-100 font-mono text-[10px] font-bold">
-                              {formatSeconds(queueCountdown)}
-                            </span>
-                          </div>
-
-                          <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-800 dark:text-emerald-300 space-y-1">
-                            <p className="font-black text-xs flex items-center gap-1.5">
-                              <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-                              <span>Khả năng 99% hệ thống đã nhận được tiền & minh chứng rồi!</span>
-                            </p>
-                            <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-300 pl-5.5">
-                              Bạn hoàn toàn có thể yên tâm thoát ra ngoài. Hàng chờ sẽ luôn được lưu trên hệ thống đến khi được duyệt hoàn tất, không bao giờ bị mất dữ liệu!
-                            </p>
-                          </div>
-
-                          <div className="flex items-center justify-between pt-0.5">
-                            <span className="text-[10px] text-slate-400">Tự động duyệt tuần tự</span>
-                            <button
-                              type="button"
-                              onClick={handleTriggerQueuePoll}
-                              className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-[11px] transition shadow-xs flex items-center gap-1"
-                            >
-                              <RefreshCw className="h-3 w-3" />
-                              <span>Kiểm tra ngay</span>
-                            </button>
-                          </div>
-                        </div>
-                      )}
-
-                      {!isQueued ? (
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        {(paymentData as any)?.checkoutUrl && (
+                          <a
+                            href={(paymentData as any).checkoutUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex-1 py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black uppercase tracking-wider shadow-sm transition-all flex items-center justify-center gap-2"
+                          >
+                            <ExternalLink className="h-4 w-4" />
+                            <span>Mở cổng PayOS</span>
+                          </a>
+                        )}
                         <button
                           type="button"
-                          onClick={handleSubmitProof}
-                          disabled={isVerifyingProof || !proofImagePreview}
-                          className="w-full py-3.5 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black uppercase tracking-wider shadow-md shadow-emerald-500/20 transition-all flex items-center justify-center gap-2 disabled:opacity-50"
+                          onClick={async () => {
+                            if (!paymentData) return
+                            setIsVerifyingProof(true)
+                            setProofVerifyError('')
+                            try {
+                              const res = await fetch(
+                                `/api/nopquylop/funds/${fundId}/pay-status?code=${encodeURIComponent(paymentData.paymentCode)}&studentId=${encodeURIComponent(paymentData.student.id)}`,
+                                { cache: 'no-store' }
+                              )
+                              const json = await res.json().catch(() => null)
+                              if (res.ok && json?.paid) {
+                                setPaymentSuccess(true)
+                                setProofSuccessMessage('PayOS đã xác nhận giao dịch thành công!')
+                                fetchFundDetail()
+                              } else {
+                                setProofVerifyError('PayOS chưa ghi nhận giao dịch. Nếu bạn vừa chuyển khoản, vui lòng đợi vài giây rồi bấm kiểm tra lại.')
+                              }
+                            } catch {
+                              setProofVerifyError('Không thể kết nối máy chủ kiểm tra PayOS.')
+                            } finally {
+                              setIsVerifyingProof(false)
+                            }
+                          }}
+                          disabled={isVerifyingProof}
+                          className="flex-1 py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black uppercase tracking-wider shadow-sm transition-all flex items-center justify-center gap-2 disabled:opacity-50"
                         >
                           {isVerifyingProof ? (
                             <>
                               <Loader2 className="h-4 w-4 animate-spin" />
-                              <span>Đang duyệt...</span>
+                              <span>Đang kiểm tra PayOS...</span>
                             </>
                           ) : (
                             <>
-                              <CheckCircle2 className="h-4 w-4" />
-                              <span>Kiểm tra minh chứng</span>
+                              <RefreshCw className="h-4 w-4" />
+                              <span>Kiểm tra thanh toán PayOS</span>
                             </>
                           )}
                         </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={handleTriggerQueuePoll}
-                          className="w-full py-3.5 px-4 rounded-2xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition flex items-center justify-center gap-2 shadow-md shadow-amber-500/20"
-                        >
-                          <Clock className="h-4 w-4 animate-spin" />
-                          <span>Đang trong hàng chờ duyệt (Tự động kiểm tra sau {formatSeconds(queueCountdown)})</span>
-                        </button>
-                      )}
+                      </div>
                     </div>
 
                     <div className="flex items-center gap-2 pt-1">
