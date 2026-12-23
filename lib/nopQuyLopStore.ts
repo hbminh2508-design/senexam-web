@@ -56,10 +56,10 @@ export const ADMIN_TEST_FUND: ClassFund = {
   amountPerPerson: 2000,
   dueDate: '2030-12-31',
   bankName: 'MBBank',
-  bankAccount: '0336062007',
+  bankAccount: '925082007',
   accountName: 'HOANG BINH MINH',
   description:
-    'Quỹ thử nghiệm dành riêng cho Quản trị viên đối soát thanh toán VietQR và OCR. Cho phép nộp tiền thử nghiệm vô hạn lần với mức phí 2.000 đ/lần vào STK 0336062007 MB Bank.',
+    'Quỹ thử nghiệm dành riêng cho Quản trị viên đối soát thanh toán PayOS. Cho phép nộp tiền thử nghiệm với mức phí 2.000 đ/lần qua MB Bank 9250 8200 7.',
   adminPasscode: 'me2@2026',
   initialBalance: 0,
   isTestFund: true,
@@ -119,56 +119,33 @@ export function unpackFundDescription(rawDesc?: string): {
 }
 
 const LOCAL_DATA_PATH = path.join(process.cwd(), 'data', 'nopquylop-funds.json')
+const IS_READONLY_FS = Boolean(
+  process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NODE_ENV === 'production'
+)
 
-// Đọc từ file JSON cục bộ
+// Đọc từ file JSON cục bộ (CHỈ dùng ở môi trường local dev — tuyệt đối không ghi file trên Vercel để tránh EROFS)
 function readLocalFunds(): ClassFund[] {
+  if (IS_READONLY_FS) return []
   try {
     if (!fs.existsSync(LOCAL_DATA_PATH)) {
-      // Dữ liệu mẫu ban đầu cho lớp ME2 nếu chưa có quỹ nào
-      const initialData: ClassFund[] = [
-        {
-          id: 'me2-hk2-2026',
-          title: 'Quỹ Lớp Học Kỳ 2 (2025 - 2026)',
-          className: 'ME2',
-          amountPerPerson: 100000,
-          dueDate: new Date(Date.now() - 9 * 24 * 60 * 60 * 1000).toISOString().split('T')[0], // Đặt quá hạn > 7 ngày để test tính năng cảnh báo đỏ
-          bankName: 'MBBank',
-          bankAccount: '925082007',
-          accountName: 'HOANG BINH MINH',
-          description: 'Thu tiền quỹ phục vụ photo tài liệu, sinh hoạt ngoại khóa và quỹ thực hành xưởng ME2.',
-          adminPasscode: 'me2@2026',
-          students: [
-            { id: '1', name: 'Nguyễn Văn An', mssv: '20221001', paid: true, paidAt: new Date(Date.now() - 10 * 86400000).toISOString(), paymentCode: 'ME2-AN-1001' },
-            { id: '2', name: 'Trần Thị Bích', mssv: '20221002', paid: true, paidAt: new Date(Date.now() - 8 * 86400000).toISOString(), paymentCode: 'ME2-BICH-1002' },
-            { id: '3', name: 'Lê Hoàng Cường', mssv: '20221003', paid: false },
-            { id: '4', name: 'Phạm Minh Đức', mssv: '20221004', paid: false },
-            { id: '5', name: 'Hoàng Quốc Hưng', mssv: '20221005', paid: false },
-            { id: '6', name: 'Vũ Thùy Linh', mssv: '20221006', paid: true, paidAt: new Date(Date.now() - 5 * 86400000).toISOString(), paymentCode: 'ME2-LINH-1006' },
-            { id: '7', name: 'Đặng Tuấn Nam', mssv: '20221007', paid: false },
-            { id: '8', name: 'Bùi Thị Phương', mssv: '20221008', paid: false },
-          ],
-          createdAt: new Date(Date.now() - 14 * 86400000).toISOString(),
-          updatedAt: new Date().toISOString(),
-        },
-      ]
-      fs.writeFileSync(LOCAL_DATA_PATH, JSON.stringify(initialData, null, 2), 'utf-8')
-      return initialData
+      return []
     }
     const raw = fs.readFileSync(LOCAL_DATA_PATH, 'utf-8')
     return JSON.parse(raw)
   } catch (err) {
-    console.error('Error reading local funds JSON:', err)
+    console.warn('Error reading local funds JSON:', err)
     return []
   }
 }
 
 function writeLocalFunds(funds: ClassFund[]): void {
+  if (IS_READONLY_FS) return
   try {
     const dir = path.dirname(LOCAL_DATA_PATH)
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
     fs.writeFileSync(LOCAL_DATA_PATH, JSON.stringify(funds, null, 2), 'utf-8')
   } catch (err) {
-    console.error('Error writing local funds JSON:', err)
+    console.warn('Error writing local funds JSON:', err)
   }
 }
 
@@ -240,7 +217,7 @@ export async function getFundById(id: string): Promise<ClassFund | null> {
           amountPerPerson: Number(data.amount_per_person) || 2000,
           dueDate: data.due_date || '2030-12-31',
           bankName: data.bank_name || 'MBBank',
-          bankAccount: data.bank_account || '0336062007',
+          bankAccount: data.bank_account || '925082007',
           accountName: data.account_name || 'HOANG BINH MINH',
           description: cleanDescription || ADMIN_TEST_FUND.description,
           adminPasscode: data.admin_passcode || 'me2@2026',
@@ -387,26 +364,53 @@ export async function updateStudentPayment(
   }
   fund.updatedAt = new Date().toISOString()
 
-  // Cập nhật Supabase
+  // Cập nhật Supabase (dùng upsert cho quỹ test để đảm bảo luôn có bản ghi thật trên Supabase)
   try {
     const supabaseAdmin = getSupabaseAdmin()
-    await supabaseAdmin
-      .from('class_funds')
-      .update({
-        students: fund.students,
-        updated_at: fund.updatedAt,
-      })
-      .eq('id', fundId)
-  } catch {
-    // Fallback
+    if (fundId === ADMIN_TEST_FUND_ID) {
+      const { error: upsertErr } = await supabaseAdmin.from('class_funds').upsert(
+        {
+          id: fund.id,
+          title: fund.title,
+          class_name: fund.className,
+          amount_per_person: fund.amountPerPerson,
+          due_date: fund.dueDate,
+          bank_name: fund.bankName,
+          bank_account: fund.bankAccount,
+          account_name: fund.accountName,
+          description: packFundDescription(fund.description, {
+            initialBalance: fund.initialBalance,
+            expenses: fund.expenses,
+          }),
+          admin_passcode: fund.adminPasscode,
+          students: fund.students,
+          updated_at: fund.updatedAt,
+        },
+        { onConflict: 'id' }
+      )
+      if (upsertErr) console.error('Supabase upsert test fund error:', upsertErr.message)
+    } else {
+      const { error: updateErr } = await supabaseAdmin
+        .from('class_funds')
+        .update({
+          students: fund.students,
+          updated_at: fund.updatedAt,
+        })
+        .eq('id', fundId)
+      if (updateErr) console.error('Supabase updateStudentPayment error:', updateErr.message)
+    }
+  } catch (err: any) {
+    console.error('Supabase updateStudentPayment exception:', err?.message)
   }
 
-  // Cập nhật file JSON
-  const local = readLocalFunds()
-  const idx = local.findIndex((f) => f.id === fundId)
-  if (idx >= 0) {
-    local[idx] = fund
-    writeLocalFunds(local)
+  // Cập nhật file JSON (chỉ ở local dev)
+  if (!IS_READONLY_FS) {
+    const local = readLocalFunds()
+    const idx = local.findIndex((f) => f.id === fundId)
+    if (idx >= 0) {
+      local[idx] = fund
+      writeLocalFunds(local)
+    }
   }
 
   return { success: true, student, fund }
