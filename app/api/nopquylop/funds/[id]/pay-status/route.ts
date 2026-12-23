@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server'
 import { getFundById } from '@/lib/nopQuyLopStore'
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin'
+import { getPayosPaymentInfo } from '@/lib/payos'
+import { fulfillClassFundOrder } from '@/lib/payosFulfillment'
 
 export const dynamic = 'force-dynamic'
 
@@ -18,7 +20,7 @@ export async function GET(
       return NextResponse.json({ error: 'Thiếu mã thanh toán hoặc ID sinh viên' }, { status: 400 })
     }
 
-    // 1. Kiểm tra trạng thái đơn hàng trong bảng class_fund_payments (Supabase)
+    // 1. Kiểm tra trạng thái đơn hàng trong bảng class_fund_payments (Supabase) + đối soát trực tiếp PayOS
     if (code) {
       try {
         const supabaseAdmin = getSupabaseAdmin()
@@ -26,6 +28,8 @@ export async function GET(
           .from('class_fund_payments')
           .select('*')
           .eq('order_code', code)
+          .order('created_at', { ascending: false })
+          .limit(1)
           .maybeSingle()
 
         if (order && order.status === 'paid') {
@@ -33,9 +37,29 @@ export async function GET(
             paid: true,
             status: 'paid',
             paidAt: order.paid_at,
-            sepayId: order.sepay_id,
+            payosRef: order.sepay_id,
             studentId: order.student_id,
           })
+        }
+
+        if (order && order.status === 'pending' && typeof order.sepay_id === 'string' && order.sepay_id.startsWith('payos:')) {
+          const payosOrderCode = order.sepay_id.slice(6)
+          const info = await getPayosPaymentInfo(payosOrderCode, 'nopquylop')
+          if (info && info.status === 'PAID' && info.amountPaid >= order.amount_vnd) {
+            await fulfillClassFundOrder(supabaseAdmin, order, {
+              payosOrderCode,
+              amount: info.amountPaid,
+              description: code,
+              rawPayload: info.raw,
+            })
+            return NextResponse.json({
+              paid: true,
+              status: 'paid',
+              paidAt: new Date().toISOString(),
+              payosRef: order.sepay_id,
+              studentId: order.student_id,
+            })
+          }
         }
       } catch (err: any) {
         console.warn('Lỗi kiểm tra class_fund_payments:', err?.message)

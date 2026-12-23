@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getSupabaseAdmin, getUserFromRequest } from '@/lib/supabaseAdmin'
 import { getPlanByGroup, generateOrderCode, buildVietQrUrl, isSameActivePlan, type PlanGroup } from '@/lib/vipMembership'
+import { createPayosPaymentLink, generatePayosOrderCode, getPayosConfig } from '@/lib/payos'
 
 export const dynamic = 'force-dynamic'
 
@@ -40,15 +41,46 @@ export async function POST(request: Request) {
       )
     }
 
+    const payosCfg = getPayosConfig('default')
     const bankBin = process.env.VIETQR_BANK_BIN
     const accountNo = process.env.VIETQR_ACCOUNT_NO
     const accountName = process.env.VIETQR_ACCOUNT_NAME
-    if (!bankBin || !accountNo || !accountName) {
-      return NextResponse.json({ error: 'Hệ thống thanh toán chưa được cấu hình' }, { status: 503 })
+    if (!payosCfg && (!bankBin || !accountNo || !accountName)) {
+      return NextResponse.json({ error: 'Hệ thống thanh toán PayOS chưa được cấu hình' }, { status: 503 })
     }
 
     const orderCode = generateOrderCode(ORDER_CODE_PREFIX[group])
-    const expiresAt = new Date(Date.now() + ORDER_TTL_MINUTES * 60 * 1000).toISOString()
+    const expiresAtMs = Date.now() + ORDER_TTL_MINUTES * 60 * 1000
+    const expiresAt = new Date(expiresAtMs).toISOString()
+
+    let qrUrl = ''
+    let checkoutUrl = ''
+    let payosOrderCode: number | null = null
+
+    if (payosCfg) {
+      const origin = new URL(request.url).origin
+      const numericCode = generatePayosOrderCode()
+      const payos = await createPayosPaymentLink({
+        channel: 'default',
+        orderCode: numericCode,
+        amount: plan.priceVnd,
+        description: orderCode.slice(0, 25),
+        returnUrl: `${origin}/new-pay?paid=1&code=${encodeURIComponent(orderCode)}`,
+        cancelUrl: `${origin}/new-pay?cancelled=1`,
+        expiredAt: Math.floor(expiresAtMs / 1000),
+      })
+      payosOrderCode = payos.orderCode
+      checkoutUrl = payos.checkoutUrl
+      qrUrl = payos.qrUrl
+    } else if (bankBin && accountNo && accountName) {
+      qrUrl = buildVietQrUrl({
+        bankBin,
+        accountNo,
+        accountName,
+        amountVnd: plan.priceVnd,
+        addInfo: orderCode,
+      })
+    }
 
     const { data: order, error } = await supabaseAdmin
       .from('vip_orders')
@@ -59,6 +91,7 @@ export async function POST(request: Request) {
         order_code: orderCode,
         amount_vnd: plan.priceVnd,
         status: 'pending',
+        sepay_id: payosOrderCode ? `payos:${payosOrderCode}` : null,
         expires_at: expiresAt,
       })
       .select('*')
@@ -66,15 +99,7 @@ export async function POST(request: Request) {
 
     if (error) throw error
 
-    const qrUrl = buildVietQrUrl({
-      bankBin,
-      accountNo,
-      accountName,
-      amountVnd: plan.priceVnd,
-      addInfo: orderCode,
-    })
-
-    return NextResponse.json({ order, qrUrl })
+    return NextResponse.json({ order, qrUrl, checkoutUrl, payosOrderCode, provider: 'payos' })
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : 'Lỗi tạo đơn hàng' }, { status: 500 })
   }

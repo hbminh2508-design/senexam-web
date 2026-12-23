@@ -27,6 +27,7 @@ import {
   Unlock,
   KeyRound,
   Trash2,
+  FileText,
 } from 'lucide-react'
 import { isValidAdminDailyPassword, getExpectedAdminDailyPassword } from '@/lib/nopQuyLopAuth'
 import {
@@ -487,51 +488,8 @@ export default function NopQuyLopHomePage() {
         </div>
       </header>
 
-      {/* Hero Banner & Stats */}
+      {/* Main Content */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 sm:pt-8 space-y-8">
-        <section className="relative overflow-hidden rounded-[32px] border border-slate-700/50 dark:border-white/10 bg-gradient-to-br from-slate-900/90 via-slate-850/85 to-slate-900/90 backdrop-blur-xl p-6 sm:p-10 text-white shadow-xl">
-          <div className="relative z-10 max-w-3xl space-y-2">
-            <h1 className="text-2xl sm:text-4xl font-black tracking-tight text-white leading-tight">
-              Trang dành cho việc thu quỹ ME 2
-            </h1>
-          </div>
-
-          {/* Quick Stats Grid */}
-          <div className="relative z-10 grid grid-cols-2 md:grid-cols-4 gap-4 pt-6 border-t border-white/10 mt-6">
-            <div className="p-4 rounded-2xl bg-white/[0.06] border border-white/10 backdrop-blur-md">
-              <span className="text-[11px] text-slate-300 font-bold uppercase block mb-1">
-                Số Đợt Thu Quỹ
-              </span>
-              <span className="text-xl sm:text-2xl font-black text-white">{totalFundsCount}</span>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-white/[0.06] border border-white/10 backdrop-blur-md">
-              <span className="text-[11px] text-slate-300 font-bold uppercase block mb-1">
-                Tổng Tiền Đã Thu
-              </span>
-              <span className="text-xl sm:text-2xl font-black text-emerald-400">
-                {totalAmountCollectedAll.toLocaleString('vi-VN')} đ
-              </span>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-white/[0.06] border border-white/10 backdrop-blur-md">
-              <span className="text-[11px] text-slate-300 font-bold uppercase block mb-1">
-                Cơ Chế Kiểm Tra
-              </span>
-              <span className="text-xl sm:text-2xl font-black text-sky-300">Họ Tên / MSSV</span>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-white/[0.06] border border-white/10 backdrop-blur-md">
-              <span className="text-[11px] text-rose-300 font-bold uppercase block mb-1 flex items-center gap-1">
-                <Flame className="h-3.5 w-3.5 text-rose-400" /> Trễ Hạn &gt; 1 Tuần
-              </span>
-              <span className="text-xl sm:text-2xl font-black text-rose-400">
-                {totalOverdueStudentsCount} bạn
-              </span>
-            </div>
-          </div>
-        </section>
-
         {/* Search & Actions Header */}
         <section className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4">
           <div className="relative flex-1 max-w-md">

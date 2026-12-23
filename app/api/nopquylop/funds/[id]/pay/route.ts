@@ -3,6 +3,7 @@ import { getFundById, normalizeVietnamese } from '@/lib/nopQuyLopStore'
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin'
 import { buildVietQrUrl } from '@/lib/vipMembership'
 import { getNopQuyBankConfig } from '@/lib/vietQrHelper'
+import { createPayosPaymentLink, generatePayosOrderCode, getPayosConfig } from '@/lib/payos'
 
 export const dynamic = 'force-dynamic'
 
@@ -118,27 +119,56 @@ export async function POST(
 
     const sessionExpiresAt = codeCreatedAt + TEN_MINUTES_MS
 
-    // Thông tin ngân hàng: Tách biệt hoàn toàn với SenExam
-    // 1. Ưu tiên tài khoản cấu hình trong đợt quỹ này (fund.bankAccount, fund.accountName, fund.bankName)
-    // 2. Ưu tiên biến môi trường riêng NOPQUYLOP_ACCOUNT_NO, NOPQUYLOP_ACCOUNT_NAME, NOPQUYLOP_BANK_BIN
-    // 3. Không dùng đè tài khoản Hoàng Bình Minh của SenExam
     const bankConfig = getNopQuyBankConfig(fund)
-    const bankBin = bankConfig.bankBin
-    const accountNo = bankConfig.accountNo
-    const accountName = bankConfig.accountName
+    let bankBin = bankConfig.bankBin
+    let accountNo = bankConfig.accountNo
+    let accountName = bankConfig.accountName
     const bankName = bankConfig.bankName
-    const transferNote = paymentCode
-
-    // Tạo link VietQR chuẩn bằng bộ tạo VietQR (img.vietqr.io compact2)
-    const qrUrl = buildVietQrUrl({
+    let transferNote = paymentCode
+    let qrUrl = buildVietQrUrl({
       bankBin,
       accountNo,
       accountName,
       amountVnd: fund.amountPerPerson,
       addInfo: transferNote,
     })
+    let checkoutUrl = ''
+    let payosOrderCode: number | null = null
+    let payosConfigured = Boolean(getPayosConfig('nopquylop'))
 
-    // Lưu đơn nộp tiền vào cơ sở dữ liệu Supabase để đối soát webhook chống gian lận
+    if (payosConfigured) {
+      const origin = new URL(request.url).origin
+      const returnUrl = `${origin}/nopquylop/${fund.id}?paid=1&code=${encodeURIComponent(paymentCode)}`
+      const cancelUrl = `${origin}/nopquylop/${fund.id}?cancelled=1`
+      const numericOrderCode = generatePayosOrderCode()
+      const payos = await createPayosPaymentLink({
+        channel: 'nopquylop',
+        orderCode: numericOrderCode,
+        amount: fund.amountPerPerson,
+        description: paymentCode.slice(0, 25),
+        returnUrl,
+        cancelUrl,
+        expiredAt: Math.floor(sessionExpiresAt / 1000),
+        buyerName: matchedStudent.name,
+      })
+      payosOrderCode = payos.orderCode
+      checkoutUrl = payos.checkoutUrl
+      if (payos.bin) bankBin = payos.bin
+      if (payos.accountNumber) accountNo = payos.accountNumber
+      if (payos.accountName) accountName = payos.accountName
+      if (payos.description) transferNote = payos.description
+      qrUrl =
+        payos.qrUrl ||
+        buildVietQrUrl({
+          bankBin,
+          accountNo,
+          accountName,
+          amountVnd: fund.amountPerPerson,
+          addInfo: transferNote,
+        })
+    }
+
+    // Lưu đơn nộp tiền vào cơ sở dữ liệu Supabase để đối soát webhook PayOS chống gian lận
     try {
       const supabaseAdmin = getSupabaseAdmin()
       await supabaseAdmin.from('class_fund_payments').insert({
@@ -149,6 +179,7 @@ export async function POST(
         order_code: paymentCode,
         amount_vnd: fund.amountPerPerson,
         status: 'pending',
+        sepay_id: payosOrderCode ? `payos:${payosOrderCode}` : null,
         expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
       })
     } catch (saveErr: any) {
@@ -160,6 +191,10 @@ export async function POST(
 
     return NextResponse.json({
       success: true,
+      provider: 'payos',
+      payosConfigured,
+      payosOrderCode,
+      checkoutUrl,
       student: matchedStudent,
       paymentCode,
       qrUrl,
