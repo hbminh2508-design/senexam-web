@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { getFundById } from '@/lib/nopQuyLopStore'
+import { getFundById, updateStudentPayment } from '@/lib/nopQuyLopStore'
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin'
 import { getPayosPaymentInfo } from '@/lib/payos'
 import { fulfillClassFundOrder } from '@/lib/payosFulfillment'
@@ -15,22 +15,33 @@ export async function GET(
     const { searchParams } = new URL(request.url)
     const code = searchParams.get('code')
     const studentId = searchParams.get('studentId')
+    const queryPayosOrderCode = searchParams.get('payosOrderCode')
 
-    if (!code && !studentId) {
+    if (!code && !studentId && !queryPayosOrderCode) {
       return NextResponse.json({ error: 'Thiếu mã thanh toán hoặc ID sinh viên' }, { status: 400 })
     }
 
-    // 1. Kiểm tra trạng thái đơn hàng trong bảng class_fund_payments (Supabase) + đối soát trực tiếp PayOS
-    if (code) {
+    const supabaseAdmin = getSupabaseAdmin()
+    let order: any = null
+
+    // 1. Kiểm tra đơn hàng trong bảng class_fund_payments (Supabase)
+    if (code || queryPayosOrderCode) {
       try {
-        const supabaseAdmin = getSupabaseAdmin()
-        const { data: order } = await supabaseAdmin
+        const cleanCode = code ? code.replace(/-/g, '') : ''
+        const filters: string[] = []
+        if (queryPayosOrderCode) filters.push(`sepay_id.eq.payos:${queryPayosOrderCode}`)
+        if (code) filters.push(`order_code.eq.${code}`)
+        if (cleanCode && cleanCode !== code) filters.push(`order_code.eq.${cleanCode}`)
+
+        const { data } = await supabaseAdmin
           .from('class_fund_payments')
           .select('*')
-          .eq('order_code', code)
+          .or(filters.join(','))
           .order('created_at', { ascending: false })
           .limit(1)
           .maybeSingle()
+
+        order = data || null
 
         if (order && order.status === 'paid') {
           return NextResponse.json({
@@ -41,28 +52,55 @@ export async function GET(
             studentId: order.student_id,
           })
         }
-
-        if (order && order.status === 'pending' && typeof order.sepay_id === 'string' && order.sepay_id.startsWith('payos:')) {
-          const payosOrderCode = order.sepay_id.slice(6)
-          const info = await getPayosPaymentInfo(payosOrderCode, 'nopquylop')
-          if (info && info.status === 'PAID' && info.amountPaid >= order.amount_vnd) {
-            await fulfillClassFundOrder(supabaseAdmin, order, {
-              payosOrderCode,
-              amount: info.amountPaid,
-              description: code,
-              rawPayload: info.raw,
-            })
-            return NextResponse.json({
-              paid: true,
-              status: 'paid',
-              paidAt: new Date().toISOString(),
-              payosRef: order.sepay_id,
-              studentId: order.student_id,
-            })
-          }
-        }
       } catch (err: any) {
         console.warn('Lỗi kiểm tra class_fund_payments:', err?.message)
+      }
+    }
+
+    // 2. Đối soát trực tiếp với PayOS API (chạy ngay cả khi class_fund_payments chưa có bản ghi)
+    const payosOrderCode =
+      queryPayosOrderCode ||
+      (order && typeof order.sepay_id === 'string' && order.sepay_id.startsWith('payos:')
+        ? order.sepay_id.slice(6)
+        : '')
+
+    if (payosOrderCode) {
+      try {
+        const info = await getPayosPaymentInfo(payosOrderCode, 'nopquylop')
+        const isPaidOnPayos =
+          info &&
+          (info.status === 'PAID' || (info.amount > 0 && info.amountPaid >= info.amount))
+
+        if (isPaidOnPayos) {
+          if (order) {
+            await fulfillClassFundOrder(supabaseAdmin, order, {
+              payosOrderCode,
+              amount: info.amountPaid || info.amount,
+              description: code || order.order_code,
+              rawPayload: info.raw,
+            })
+          } else if (studentId) {
+            await updateStudentPayment(id, studentId, true, code || `payos:${payosOrderCode}`)
+          } else {
+            const fund = await getFundById(id)
+            const matched = fund?.students?.find(
+              (s) => code && s.paymentCode?.replace(/-/g, '') === code.replace(/-/g, '')
+            )
+            if (matched) {
+              await updateStudentPayment(id, matched.id, true, code || `payos:${payosOrderCode}`)
+            }
+          }
+
+          return NextResponse.json({
+            paid: true,
+            status: 'paid',
+            paidAt: new Date().toISOString(),
+            payosRef: `payos:${payosOrderCode}`,
+            studentId: order?.student_id || studentId || null,
+          })
+        }
+      } catch (err: any) {
+        console.warn('Lỗi đối soát trực tiếp PayOS:', err?.message)
       }
     }
 

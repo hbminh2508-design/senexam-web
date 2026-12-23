@@ -110,8 +110,10 @@ export async function POST(
 
     if (!isCodeStillValid || !paymentCode) {
       const randSuffix = Math.random().toString(36).substring(2, 6).toUpperCase()
-      const studentTag = matchedStudent.mssv ? matchedStudent.mssv.replace(/\s+/g, '') : `SV${matchedStudent.id}`
-      paymentCode = isTestFund ? `TEST-MINH-${randSuffix}` : `ME2-${studentTag}-${randSuffix}`
+      const studentTag = matchedStudent.mssv
+        ? matchedStudent.mssv.replace(/[^A-Za-z0-9]/g, '')
+        : `SV${String(matchedStudent.id).replace(/[^A-Za-z0-9]/g, '')}`
+      paymentCode = isTestFund ? `TESTMINH${randSuffix}` : `ME2${studentTag}${randSuffix}`.slice(0, 22)
       codeCreatedAt = now
       matchedStudent.paymentCode = paymentCode
       ;(matchedStudent as any).paymentCodeCreatedAt = codeCreatedAt

@@ -10,7 +10,7 @@ import {
 import { updateStudentPayment } from '@/lib/nopQuyLopStore'
 
 const ORDER_CODE_RE = /(SENVIP|SENCASH|SCM|SENPREM|SENLITE|SENONEL|SENONE|SENPLUS|NOPQUY)[A-Z0-9]{4,12}/
-const ME2_CODE_RE = /(?:ME2|TEST-MINH)-[A-Z0-9-]+/
+const ME2_CODE_RE = /(?:ME2|TESTMINH|TEST-MINH)[A-Z0-9-]{4,18}/
 
 export interface PayosPaymentEvent {
   payosOrderCode: string

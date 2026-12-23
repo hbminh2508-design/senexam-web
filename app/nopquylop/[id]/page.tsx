@@ -38,6 +38,7 @@ import {
   TrendingUp,
   Coins,
   ExternalLink,
+  Download,
 } from 'lucide-react'
 import { isValidAdminDailyPassword } from '@/lib/nopQuyLopAuth'
 import {
@@ -793,8 +794,12 @@ export default function FundDetailPage({ params }: { params: Promise<{ id: strin
 
     const timer = setInterval(async () => {
       try {
+        const payosParam = (paymentData as any).payosOrderCode
+          ? `&payosOrderCode=${encodeURIComponent(String((paymentData as any).payosOrderCode))}`
+          : ''
         const res = await fetch(
-          `/api/nopquylop/funds/${fundId}/pay-status?code=${paymentData.paymentCode}&studentId=${paymentData.student.id}`
+          `/api/nopquylop/funds/${fundId}/pay-status?code=${encodeURIComponent(paymentData.paymentCode)}&studentId=${encodeURIComponent(paymentData.student.id)}${payosParam}`,
+          { cache: 'no-store' }
         )
         const json = await res.json()
         if (json.paid) {
@@ -2507,16 +2512,68 @@ export default function FundDetailPage({ params }: { params: Promise<{ id: strin
                       </span>
                     </div>
 
-                    {/* Mã QR VietQR */}
-                    <div className="p-3 bg-white rounded-3xl border border-black/10 text-center shadow-xs">
+                    {/* Mã QR PayOS */}
+                    <div className="p-3 bg-white rounded-3xl border border-black/10 text-center shadow-xs space-y-2.5">
                       <img
                         src={paymentData.qrUrl}
-                        alt="Mã VietQR nộp tiền quỹ"
+                        alt="Mã QR thanh toán PayOS"
                         className="w-56 h-56 mx-auto object-contain"
                       />
-                      <p className="text-[11px] text-slate-500 mt-1 font-medium">
+                      <p className="text-[11px] text-slate-500 font-medium">
                         Quét mã trên app ngân hàng bất kỳ để tự động điền số tiền & nội dung
                       </p>
+                      <div className="grid grid-cols-2 gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const res = await fetch(paymentData.qrUrl)
+                              const blob = await res.blob()
+                              if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+                                await navigator.clipboard.write([new ClipboardItem({ [blob.type || 'image/png']: blob })])
+                                setProofSuccessMessage('Đã sao chép ảnh mã QR vào clipboard!')
+                                setTimeout(() => setProofSuccessMessage(''), 2500)
+                                return
+                              }
+                            } catch {}
+                            try {
+                              await navigator.clipboard.writeText((paymentData as any).checkoutUrl || paymentData.qrUrl)
+                              setProofSuccessMessage('Đã sao chép liên kết mã QR!')
+                              setTimeout(() => setProofSuccessMessage(''), 2500)
+                            } catch {}
+                          }}
+                          className="py-2 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition"
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                          <span>Copy QR</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const res = await fetch(paymentData.qrUrl)
+                              const blob = await res.blob()
+                              const blobUrl = URL.createObjectURL(blob)
+                              const a = document.createElement('a')
+                              a.href = blobUrl
+                              a.download = `QR-${paymentData.paymentCode}.png`
+                              document.body.appendChild(a)
+                              a.click()
+                              a.remove()
+                              URL.revokeObjectURL(blobUrl)
+                            } catch {
+                              window.open(paymentData.qrUrl, '_blank', 'noopener,noreferrer')
+                            }
+                          }}
+                          className="py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          <span>Tải ảnh QR</span>
+                        </button>
+                      </div>
+                      {proofSuccessMessage && (
+                        <p className="text-[11px] font-bold text-emerald-600">{proofSuccessMessage}</p>
+                      )}
                     </div>
 
                     {/* Thông tin chuyển khoản chi tiết */}
@@ -2563,83 +2620,10 @@ export default function FundDetailPage({ params }: { params: Promise<{ id: strin
                       </div>
                     </div>
 
-                    {/* XÁC MINH THANH TOÁN TỰ ĐỘNG QUA PAYOS */}
-                    <div className="rounded-2xl border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/60 dark:bg-emerald-950/30 p-4 space-y-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-300 font-black text-sm">
-                          <ShieldCheck className="h-4 w-4 text-emerald-600 shrink-0" />
-                          <span>Xác minh tự động qua PayOS</span>
-                        </div>
-                        <span className="px-2 py-0.5 rounded-full bg-emerald-600/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
-                          Tự động 24/7
-                        </span>
-                      </div>
-
-                      <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                        Sau khi quét mã QR hoặc chuyển khoản đúng số tiền & nội dung bên trên, <strong>PayOS</strong> sẽ tự động xác nhận và gạch nợ ngay lập tức — <strong>không cần chụp ảnh bill</strong>.
-                      </p>
-
-                      {proofVerifyError && (
-                        <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/70 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-200 text-xs font-bold flex items-start gap-2">
-                          <AlertCircle className="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
-                          <span>{proofVerifyError}</span>
-                        </div>
-                      )}
-
-                      <div className="flex flex-col sm:flex-row gap-2">
-                        {(paymentData as any)?.checkoutUrl && (
-                          <a
-                            href={(paymentData as any).checkoutUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="flex-1 py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black uppercase tracking-wider shadow-sm transition-all flex items-center justify-center gap-2"
-                          >
-                            <ExternalLink className="h-4 w-4" />
-                            <span>Mở cổng PayOS</span>
-                          </a>
-                        )}
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            if (!paymentData) return
-                            setIsVerifyingProof(true)
-                            setProofVerifyError('')
-                            try {
-                              const res = await fetch(
-                                `/api/nopquylop/funds/${fundId}/pay-status?code=${encodeURIComponent(paymentData.paymentCode)}&studentId=${encodeURIComponent(paymentData.student.id)}`,
-                                { cache: 'no-store' }
-                              )
-                              const json = await res.json().catch(() => null)
-                              if (res.ok && json?.paid) {
-                                setPaymentSuccess(true)
-                                setProofSuccessMessage('PayOS đã xác nhận giao dịch thành công!')
-                                fetchFundDetail()
-                              } else {
-                                setProofVerifyError('PayOS chưa ghi nhận giao dịch. Nếu bạn vừa chuyển khoản, vui lòng đợi vài giây rồi bấm kiểm tra lại.')
-                              }
-                            } catch {
-                              setProofVerifyError('Không thể kết nối máy chủ kiểm tra PayOS.')
-                            } finally {
-                              setIsVerifyingProof(false)
-                            }
-                          }}
-                          disabled={isVerifyingProof}
-                          className="flex-1 py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black uppercase tracking-wider shadow-sm transition-all flex items-center justify-center gap-2 disabled:opacity-50"
-                        >
-                          {isVerifyingProof ? (
-                            <>
-                              <Loader2 className="h-4 w-4 animate-spin" />
-                              <span>Đang kiểm tra PayOS...</span>
-                            </>
-                          ) : (
-                            <>
-                              <RefreshCw className="h-4 w-4" />
-                              <span>Kiểm tra thanh toán PayOS</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
-                    </div>
+                    <p className="text-center text-[11px] text-emerald-600 dark:text-emerald-400 font-bold flex items-center justify-center gap-1.5">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>Hệ thống đang tự động kiểm tra thanh toán PayOS...</span>
+                    </p>
 
                     <div className="flex items-center gap-2 pt-1">
                       <button
