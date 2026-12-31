@@ -70,7 +70,7 @@ export async function POST(request: Request) {
     const group = typeof body.group === 'string' && chatUuid.test(body.group) ? body.group : null
     const recipient = typeof body.recipient === 'string' && chatUuid.test(body.recipient) ? body.recipient : null
     if (Boolean(group) === Boolean(recipient)) return fail('Hội thoại không hợp lệ.', 400)
-    const audience = await chatAudience(user.id, group || '', recipient || undefined)
+    const audience = await chatAudience(user.id, group || '', recipient || undefined, true)
     if (!audience.length) return fail('Bạn chưa có quyền gửi tin vào hội thoại này.', 403)
 
     const { data: devices, error: deviceError } = await db.from('chat_inbox_devices')

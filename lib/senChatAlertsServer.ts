@@ -8,7 +8,7 @@ export function chatDb() {
   return getSupabaseAdmin() as import('@supabase/supabase-js').SupabaseClient
 }
 
-export async function chatAudience(sender: string, conversation: string, recipient?: string) {
+export async function chatAudience(sender: string, conversation: string, recipient?: string, inboxOnly = false) {
   const db = chatDb()
   if (recipient) {
     if (!chatUuid.test(recipient) || recipient === sender) return []
@@ -16,8 +16,11 @@ export async function chatAudience(sender: string, conversation: string, recipie
       `and(user_id.eq.${sender},friend_id.eq.${recipient}),and(user_id.eq.${recipient},friend_id.eq.${sender})`
     )
     if (error) throw error
-    return data.some((row) => row.status === 'accepted') && !data.some((row) => row.status === 'blocked')
-      ? [recipient] : []
+    if (data.some(row => row.status === 'blocked')) return []
+    if (data.some(row => row.status === 'accepted')) return [recipient]
+    if (!inboxOnly) return []
+    const { data: pref } = await db.from('sen_social').select('open_chat').eq('user_id', recipient).maybeSingle()
+    return pref?.open_chat === true ? [recipient] : []
   }
   if (!chatUuid.test(conversation)) return []
   const [{ data: group, error }, { data: members, error: membershipError }] = await Promise.all([
@@ -41,13 +44,15 @@ export async function sendChatPush(
   notification: { kind: 'call' | 'message'; conversation: string; callId?: string; expiresAt?: string },
 ) {
   const vapidDetails = webPushConfig()
-  if (!vapidDetails || !users.length) return
+  if (!users.length) return
   const db = chatDb()
   const { data: mutes } = await db.from('chat_notification_mutes').select('user_id')
     .eq('conversation_key', notification.conversation).in('user_id', users)
   const muted = new Set(mutes?.map((row) => row.user_id))
   const audience = users.filter((user) => !muted.has(user))
   if (!audience.length) return
+  if (notification.kind === 'call') await notifyApple(audience, notification.expiresAt).catch(() => {})
+  if (!vapidDetails) return
   const { data } = await db.from('chat_web_push_subscriptions')
     .select('endpoint, keys, user_id').in('user_id', audience)
   for (let offset = 0; offset < (data?.length || 0); offset += 25) {
@@ -67,4 +72,37 @@ export async function sendChatPush(
       }
     }))
   }
+}
+
+async function notifyApple(users: string[], expiresAt?: string) {
+  const { APNS_KEY_ID: kid, APNS_TEAM_ID: iss, APNS_PRIVATE_KEY: pem, APNS_TOPIC: topic } = process.env
+  if (!kid || !iss || !pem || !topic) return
+  const { data } = await chatDb().from('sen_ios_calls').select('device').in('user_id', users)
+  if (!data?.length) return
+  const { sign } = await import('node:crypto')
+  const { connect } = await import('node:http2')
+  const encode = (x: object) => Buffer.from(JSON.stringify(x)).toString('base64url')
+  const unsigned = encode({ alg: 'ES256', kid }) + '.' + encode({ iss, iat: Math.floor(Date.now()/1000) })
+  const jwt = unsigned + '.' + sign('sha256', Buffer.from(unsigned), {
+    key: pem.replace(/\\n/g, '\n'), dsaEncoding: 'ieee-p1363',
+  }).toString('base64url')
+  const client = connect(process.env.APNS_SANDBOX === 'true' ? 'https://api.sandbox.push.apple.com' : 'https://api.push.apple.com')
+  client.on('error', () => client.destroy())
+  client.setTimeout(4500, () => client.destroy())
+  try {
+    await Promise.allSettled(data.map(({device}) => new Promise<void>((resolve) => {
+      const req = client.request({
+        ':method':'POST', ':path':'/3/device/'+device,
+        authorization:'bearer '+jwt, 'apns-topic':topic, 'apns-push-type':'alert',
+        'apns-priority':'10', 'apns-expiration':String(Math.floor((Date.parse(expiresAt || '') || Date.now()+30000)/1000)),
+      })
+      req.on('error', () => resolve())
+      req.on('close', () => resolve())
+      req.on('response', h => {
+        if(h[':status'] === 410) void chatDb().from('sen_ios_calls').delete().eq('device',device).then(()=>{})
+      })
+      req.resume()
+      req.end(JSON.stringify({aps:{alert:{title:'Sen Chat',body:'Có cuộc gọi đến. Mở để trả lời.'},sound:'default'}}))
+    })))
+  } finally { client.close() }
 }
