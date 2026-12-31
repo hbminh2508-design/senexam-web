@@ -33,6 +33,17 @@ export const ATTACHMENT_RETENTION_DAYS = 30
 
 export type ChatPlanTier = keyof typeof CHAT_FILE_LIMITS
 
+export function normalizeChatPlanTier(tier: string | null | undefined): ChatPlanTier {
+  if (!tier) return 'free'
+  const raw = String(tier).trim().toLowerCase()
+  if (raw === 'premium+' || raw === 'premium_plus') return 'premium_plus'
+  if (raw === 'one_lite' || raw === 'sen_one_lite') return 'sen_one_lite'
+  if (raw === 'one' || raw === 'sen_one') return 'sen_one'
+  if (raw === 'lite' || raw === 'vip' || raw === 'premium' || raw === 'free') return raw
+  return 'free'
+}
+
+
 /**
  * Kiểm tra hạn mức dung lượng lưu trữ của nhóm (15GB).
  */
